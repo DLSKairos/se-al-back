@@ -20,6 +20,9 @@ export interface SubmissionContext {
   fields: FieldWithState[];
   requiresSignature: boolean;
   currentPeriodKey: string | null;
+  /** Lo que consume el frontend: envío del período actual y si ya está diligenciado. */
+  last_submission: FormSubmission | null;
+  is_readonly: boolean;
 }
 
 @Injectable()
@@ -127,6 +130,9 @@ export class FormValidityService {
       fields,
       requiresSignature,
       currentPeriodKey,
+      last_submission: existingSubmission,
+      // Ya diligenciado en este período (diario/semanal/mensual) → solo lectura
+      is_readonly: fields.some((f) => f.isReadOnly),
     };
   }
 

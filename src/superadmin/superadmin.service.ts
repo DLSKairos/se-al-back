@@ -44,6 +44,14 @@ export class SuperadminService {
       );
     }
 
+    const emailTaken = await this.prisma.user.findUnique({
+      where: { email: dto.email },
+      select: { id: true },
+    });
+    if (emailTaken) {
+      throw new BadRequestException('Ya existe un usuario con ese email');
+    }
+
     const user = await this.prisma.user.create({
       data: {
         org_id: orgId,

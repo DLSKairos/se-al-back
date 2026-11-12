@@ -14,6 +14,7 @@ const mockUserFindUnique = jest.fn();
 const mockMagicLinkTokenCreate = jest.fn();
 const mockMagicLinkTokenFindUnique = jest.fn();
 const mockMagicLinkTokenUpdate = jest.fn();
+const mockMagicLinkTokenUpdateMany = jest.fn();
 
 const prisma = {
   user: {
@@ -23,6 +24,7 @@ const prisma = {
     create: mockMagicLinkTokenCreate,
     findUnique: mockMagicLinkTokenFindUnique,
     update: mockMagicLinkTokenUpdate,
+    updateMany: mockMagicLinkTokenUpdateMany,
   },
 } as any;
 
@@ -328,23 +330,30 @@ describe('MagicLinkService', () => {
       });
     });
 
-    it('should mark the token as used (set used_at) for a valid token', async () => {
+    it('should mark the token as used atomically (only if still unused)', async () => {
       mockMagicLinkTokenFindUnique.mockResolvedValue(buildMagicLinkToken());
-      mockMagicLinkTokenUpdate.mockResolvedValue({});
+      mockMagicLinkTokenUpdateMany.mockResolvedValue({ count: 1 });
 
       await service.validateAndConsume('secret-token-abc');
 
-      expect(mockMagicLinkTokenUpdate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'ml-tok-1' },
-          data: { used_at: expect.any(Date) },
-        }),
-      );
+      expect(mockMagicLinkTokenUpdateMany).toHaveBeenCalledWith({
+        where: { id: 'ml-tok-1', used_at: null },
+        data: { used_at: expect.any(Date) },
+      });
+    });
+
+    it('should reject when another request consumed the token first (race)', async () => {
+      mockMagicLinkTokenFindUnique.mockResolvedValue(buildMagicLinkToken());
+      mockMagicLinkTokenUpdateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.validateAndConsume('secret-token-abc'),
+      ).rejects.toThrow(UnauthorizedException);
     });
 
     it('should return { userId, adminName, orgName, purpose } after consuming', async () => {
       mockMagicLinkTokenFindUnique.mockResolvedValue(buildMagicLinkToken());
-      mockMagicLinkTokenUpdate.mockResolvedValue({});
+      mockMagicLinkTokenUpdateMany.mockResolvedValue({ count: 1 });
 
       const result = await service.validateAndConsume('secret-token-abc');
 

@@ -73,10 +73,13 @@ describe('FormSubmissionsService — integration', () => {
         user.id,
       );
 
-      const submission = await service.create(org.id, user.id, {
-        template_id: template.id,
-        data: { [fields[0].key]: 'valor de prueba' },
-      });
+      const submission = await service.create(
+        { sub: user.id, orgId: org.id, role: 'OPERATOR', jobTitle: 'Operario' },
+        {
+          template_id: template.id,
+          data: { [fields[0].key]: 'valor de prueba' },
+        },
+      );
 
       expect(submission.template_id).toBe(template.id);
       expect(submission.org_id).toBe(org.id);
@@ -207,20 +210,22 @@ describe('FormSubmissionsService — integration', () => {
         ),
       ).rejects.toThrow('La aprobación es automática');
 
-      // Otras transiciones sí persisten
-      await service.changeStatus(
-        submission.id,
-        org.id,
-        SubmissionStatus.DRAFT,
-        user.id,
-        'ADMIN',
-      );
+      // Ninguna otra transición manual está permitida ni persiste
+      await expect(
+        service.changeStatus(
+          submission.id,
+          org.id,
+          SubmissionStatus.DRAFT,
+          user.id,
+          'ADMIN',
+        ),
+      ).rejects.toThrow('Solo es posible rechazar');
 
       const updated = await prisma.formSubmission.findUnique({
         where: { id: submission.id },
       });
 
-      expect(updated?.status).toBe(SubmissionStatus.DRAFT);
+      expect(updated?.status).toBe(submission.status);
     });
   });
 });

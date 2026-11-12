@@ -1,8 +1,9 @@
-import { IsBoolean, IsIn, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class GenerateFromDescriptionDto {
   @IsString()
   @MinLength(10)
+  @MaxLength(4000)
   description: string;
 
   @IsIn([1, 2, 3])

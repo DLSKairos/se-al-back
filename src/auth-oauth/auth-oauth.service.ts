@@ -18,7 +18,6 @@ import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 import { MagicLinkService } from '../magic-link/magic-link.service';
 import { AuthService } from '../auth/auth.service';
 import { randomToken } from '../common/utils/token.util';
-import { encrypt } from './crypto.util';
 
 const STATE_TTL_SECONDS = 600; // 10 minutos
 
@@ -87,16 +86,6 @@ export class AuthOAuthService {
         'El inicio de sesión con Microsoft no está habilitado en este momento.',
       );
     }
-  }
-
-  private getEncryptionKey(): string {
-    const key = this.config.get<string>('ENCRYPTION_KEY');
-    if (!key || key.length !== 64) {
-      throw new Error(
-        'ENCRYPTION_KEY debe ser exactamente 32 bytes en hex (64 caracteres).',
-      );
-    }
-    return key;
   }
 
   // ─── Discovery OIDC (lazy) ───────────────────────────────────────────────────
@@ -187,7 +176,6 @@ export class AuthOAuthService {
       code_challenge_method: 'S256',
     });
 
-    this.logger.log(`[OAuth/Google] Auth URL generada — state: ${state}`);
     return url.href;
   }
 
@@ -221,18 +209,16 @@ export class AuthOAuthService {
       code_challenge_method: 'S256',
     });
 
-    this.logger.log(`[OAuth/Microsoft] Auth URL generada — state: ${state}`);
     return url.href;
   }
 
   // ─── Callback de Google ──────────────────────────────────────────────────────
 
-  async handleGoogleCallback(
-    callbackUrl: string,
-    currentUrl: string,
-  ): Promise<string> {
+  async handleGoogleCallback(queryString: string): Promise<string> {
     await this.checkGoogleFlag();
 
+    const currentUrl =
+      this.config.getOrThrow<string>('GOOGLE_CALLBACK_URL') + queryString;
     const params = new URL(currentUrl).searchParams;
     const state = params.get('state');
 
@@ -240,7 +226,7 @@ export class AuthOAuthService {
       throw new UnauthorizedException('Parámetro state ausente en el callback.');
     }
 
-    const { payload, config } = await this.consumeState(state, 'google');
+    const { payload } = await this.consumeState(state, 'google');
     const googleConfig = await this.getGoogleConfig();
 
     let tokens: TokenEndpointResponse & TokenEndpointResponseHelpers;
@@ -262,8 +248,6 @@ export class AuthOAuthService {
     const email = typeof claims?.email === 'string' ? claims.email : null;
     const providerId = typeof claims?.sub === 'string' ? claims.sub : null;
     const emailVerified = claims?.email_verified === true;
-    const accessToken = tokens.access_token ?? null;
-    const refreshToken = tokens.refresh_token ?? null;
 
     // Fix M4: exigir email verificado por el IdP para evitar account-takeover
     // por vinculación con un email no verificado.
@@ -271,26 +255,21 @@ export class AuthOAuthService {
       throw new UnauthorizedException('No se pudo obtener un email verificado de Google.');
     }
 
-    this.logger.log(`[OAuth/Google] Callback exitoso — email: ${email}`);
-
     return this.completeOAuthFlow({
       email,
       providerId,
       provider: OAuthProvider.GOOGLE,
-      accessToken,
-      refreshToken,
       magicToken: payload.magicToken,
     });
   }
 
   // ─── Callback de Microsoft ───────────────────────────────────────────────────
 
-  async handleMicrosoftCallback(
-    callbackUrl: string,
-    currentUrl: string,
-  ): Promise<string> {
+  async handleMicrosoftCallback(queryString: string): Promise<string> {
     await this.checkMicrosoftFlag();
 
+    const currentUrl =
+      this.config.getOrThrow<string>('MICROSOFT_CALLBACK_URL') + queryString;
     const params = new URL(currentUrl).searchParams;
     const state = params.get('state');
 
@@ -323,8 +302,6 @@ export class AuthOAuthService {
         ? claims.preferred_username
         : null;
     const providerId = typeof claims?.sub === 'string' ? claims.sub : null;
-    const accessToken = tokens.access_token ?? null;
-    const refreshToken = tokens.refresh_token ?? null;
 
     if (!email || !providerId) {
       throw new UnauthorizedException(
@@ -332,16 +309,18 @@ export class AuthOAuthService {
       );
     }
 
-    this.logger.log(`[OAuth/Microsoft] Callback exitoso — email: ${email}`);
-
     return this.completeOAuthFlow({
       email,
       providerId,
       provider: OAuthProvider.MICROSOFT,
-      accessToken,
-      refreshToken,
       magicToken: payload.magicToken,
     });
+  }
+
+  /** URL del frontend a la que se redirige cuando el callback falla. */
+  errorRedirectUrl(): string {
+    const frontendUrl = this.config.get<string>('FRONTEND_URL', 'http://localhost:4000');
+    return `${frontendUrl}/auth/callback?error=oauth_failed`;
   }
 
   // ─── Flujo común post-callback ───────────────────────────────────────────────
@@ -350,13 +329,10 @@ export class AuthOAuthService {
     email: string;
     providerId: string;
     provider: OAuthProvider;
-    accessToken: string | null;
-    refreshToken: string | null;
     magicToken?: string;
   }): Promise<string> {
-    const { email, providerId, provider, accessToken, refreshToken, magicToken } = params;
+    const { email, providerId, provider, magicToken } = params;
     const frontendUrl = this.config.get<string>('FRONTEND_URL', 'http://localhost:4000');
-    const encKey = this.getEncryptionKey();
 
     // ── FLUJO DE ACTIVACIÓN (viene desde magic link) ─────────────────────────
     if (magicToken) {
@@ -367,7 +343,7 @@ export class AuthOAuthService {
         this.logger.warn(
           `[OAuth] Magic link inválido durante activación — token: ${magicToken.slice(0, 8)}…`,
         );
-        return `${frontendUrl}/login?error=magic_link_invalid`;
+        return `${frontendUrl}/auth/callback?error=magic_link_invalid`;
       }
 
       const targetUser = await this.prisma.user.findUnique({
@@ -378,7 +354,19 @@ export class AuthOAuthService {
         this.logger.warn(
           `[OAuth] Activación rechazada — usuario no es ADMIN: ${magicLinkData.userId}`,
         );
-        return `${frontendUrl}/login?error=not_registered`;
+        return `${frontendUrl}/auth/callback?error=not_registered`;
+      }
+
+      // La cuenta de Google/Microsoft debe ser la del email invitado: así un
+      // enlace reenviado o copiado no permite vincular la cuenta de otra persona.
+      if (
+        targetUser.email &&
+        targetUser.email.toLowerCase() !== email.toLowerCase()
+      ) {
+        this.logger.warn(
+          `[OAuth] Activación rechazada — el email de ${provider} no coincide con el invitado (userId: ${targetUser.id})`,
+        );
+        return `${frontendUrl}/auth/callback?error=email_mismatch`;
       }
 
       // Vincular OAuth al usuario
@@ -388,16 +376,15 @@ export class AuthOAuthService {
           email: targetUser.email ?? email,
           oauth_provider: provider,
           oauth_provider_id: providerId,
-          oauth_access_token: accessToken ? encrypt(accessToken, encKey) : null,
-          oauth_refresh_token: refreshToken ? encrypt(refreshToken, encKey) : null,
+          oauth_access_token: null,
+          oauth_refresh_token: null,
           last_oauth_sync: new Date(),
           is_active: true,
         },
       });
 
       this.logger.log(
-        `[OAuth] Cuenta activada y vinculada — userId: ${targetUser.id}, ` +
-          `provider: ${provider}, email: ${email}`,
+        `[OAuth] Cuenta activada y vinculada — userId: ${targetUser.id}, provider: ${provider}`,
       );
 
       const jwt = await this.authService.generateJwt({
@@ -406,7 +393,7 @@ export class AuthOAuthService {
         oauth_provider: provider,
         oauth_provider_id: providerId,
         last_oauth_sync: new Date(),
-      });
+      }, 'oauth');
 
       // S-03: JWT en el fragment (#) para que el token no llegue al servidor
       // ni quede en el historial de navegación ni en logs de acceso del proxy.
@@ -424,9 +411,9 @@ export class AuthOAuthService {
       !user.is_active
     ) {
       this.logger.warn(
-        `[OAuth] Login rechazado — email: ${email}, user: ${user?.id ?? 'no encontrado'}`,
+        `[OAuth] Login rechazado — user: ${user?.id ?? 'no encontrado'}`,
       );
-      return `${frontendUrl}/login?error=not_registered`;
+      return `${frontendUrl}/auth/callback?error=not_registered`;
     }
 
     // Para login normal el oauth_provider ya debe estar vinculado
@@ -434,7 +421,7 @@ export class AuthOAuthService {
       this.logger.warn(
         `[OAuth] Login rechazado — cuenta sin vincular — userId: ${user.id}`,
       );
-      return `${frontendUrl}/login?error=not_registered`;
+      return `${frontendUrl}/auth/callback?error=not_registered`;
     }
 
     // Fix M4: verificar que el sujeto inmutable del IdP (provider + provider_id)
@@ -448,7 +435,7 @@ export class AuthOAuthService {
         `[OAuth] Login rechazado — provider/subject no coincide — userId: ${user.id}, ` +
           `provider: ${provider}`,
       );
-      return `${frontendUrl}/login?error=not_registered`;
+      return `${frontendUrl}/auth/callback?error=not_registered`;
     }
 
     // Actualizar tokens y sync
@@ -456,8 +443,8 @@ export class AuthOAuthService {
       where: { id: user.id },
       data: {
         oauth_provider_id: providerId,
-        oauth_access_token: accessToken ? encrypt(accessToken, encKey) : null,
-        oauth_refresh_token: refreshToken ? encrypt(refreshToken, encKey) : null,
+        oauth_access_token: null,
+        oauth_refresh_token: null,
         last_oauth_sync: new Date(),
       },
     });
@@ -470,7 +457,7 @@ export class AuthOAuthService {
       ...user,
       oauth_provider_id: providerId,
       last_oauth_sync: new Date(),
-    });
+    }, 'oauth');
 
     // S-03: JWT en el fragment (#) para que el token no llegue al servidor
     // ni quede en el historial de navegación ni en logs de acceso del proxy.

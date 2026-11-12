@@ -91,7 +91,7 @@ export class InventariosService {
   }
 
   async actualizarSesion(orgId: string, id: string, dto: UpdateSesionDto) {
-    await this._verificarSesion(orgId, id);
+    await this._verificarSesionEditable(orgId, id);
 
     return this.prisma.inventarioSession.update({
       where: { id },
@@ -114,10 +114,6 @@ export class InventariosService {
         precintos_coloca: dto.precintos_coloca,
         observaciones: dto.observaciones,
         estado: dto.estado,
-        firmado_deposito_nombre: dto.firmado_deposito_nombre,
-        firmado_agencia_nombre: dto.firmado_agencia_nombre,
-        firmado_deposito_url: dto.firmado_deposito_url,
-        firmado_agencia_url: dto.firmado_agencia_url,
       },
     });
   }
@@ -138,7 +134,7 @@ export class InventariosService {
   // ─── Items ─────────────────────────────────────────────────────────────────
 
   async agregarItem(orgId: string, sessionId: string, dto: CreateItemDto) {
-    await this._verificarSesion(orgId, sessionId);
+    await this._verificarSesionEditable(orgId, sessionId);
 
     return this.prisma.inventarioItem.create({
       data: {
@@ -178,7 +174,7 @@ export class InventariosService {
     itemId: string,
     dto: UpdateItemDto,
   ) {
-    await this._verificarSesion(orgId, sessionId);
+    await this._verificarSesionEditable(orgId, sessionId);
     await this._verificarItem(sessionId, itemId);
 
     return this.prisma.inventarioItem.update({
@@ -203,7 +199,7 @@ export class InventariosService {
   }
 
   async eliminarItem(orgId: string, sessionId: string, itemId: string) {
-    await this._verificarSesion(orgId, sessionId);
+    await this._verificarSesionEditable(orgId, sessionId);
     await this._verificarItem(sessionId, itemId);
 
     await this.prisma.inventarioItem.delete({ where: { id: itemId } });
@@ -219,7 +215,7 @@ export class InventariosService {
     file: Express.Multer.File,
     itemId?: string,
   ) {
-    await this._verificarSesion(orgId, sessionId);
+    await this._verificarSesionEditable(orgId, sessionId);
 
     if (itemId) {
       await this._verificarItem(sessionId, itemId);
@@ -247,7 +243,7 @@ export class InventariosService {
   }
 
   async eliminarFoto(orgId: string, sessionId: string, fotoId: string) {
-    await this._verificarSesion(orgId, sessionId);
+    await this._verificarSesionEditable(orgId, sessionId);
 
     const foto = await this.prisma.inventarioFoto.findFirst({
       where: { id: fotoId, session_id: sessionId },
@@ -271,7 +267,7 @@ export class InventariosService {
       agencia?: { nombre: string; url: string };
     },
   ) {
-    const sesion = await this._verificarSesion(orgId, id);
+    const sesion = await this._verificarSesionEditable(orgId, id);
 
     const depositoNombre = dto.deposito?.nombre ?? sesion.firmado_deposito_nombre;
     const depositoUrl = dto.deposito?.url ?? sesion.firmado_deposito_url;
@@ -313,6 +309,17 @@ export class InventariosService {
       throw new NotFoundException('Sesión de inventario no encontrada');
     }
 
+    return sesion;
+  }
+
+  /** Un acta firmada o cerrada ya no se puede modificar. */
+  private async _verificarSesionEditable(orgId: string, id: string) {
+    const sesion = await this._verificarSesion(orgId, id);
+    if (sesion.estado === 'firmado' || sesion.estado === 'cerrado') {
+      throw new BadRequestException(
+        'El acta ya fue firmada y no se puede modificar',
+      );
+    }
     return sesion;
   }
 

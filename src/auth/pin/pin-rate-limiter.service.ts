@@ -1,18 +1,21 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RedisService } from '../../redis/redis.service';
 
-const MAX_ATTEMPTS_IP = 10;
-const MAX_ATTEMPTS_ACCOUNT = 5; // Fix H2: umbral más bajo por cuenta
+const MAX_FAILURES_IP = 30; // varias personas comparten IP en obra (WiFi/NAT)
+const MAX_FAILURES_ACCOUNT = 5;
 const WINDOW_SECONDS = 15 * 60; // 15 minutos
 
+const ipKey = (ip: string) => `pin:fails:ip:${ip}`;
+const accountKey = (id: string) => `pin:fails:acct:${id}`;
+
 /**
- * Rate limiter para intentos de PIN.
- * - Por IP: 10 intentos / 15 min (Fix #4).
- * - Por cuenta (identification_number): 5 intentos / 15 min (Fix H2).
+ * Bloqueo por intentos FALLIDOS de PIN (Redis, compartido entre instancias).
+ * - Por cuenta: 5 fallos / 15 min → frena la fuerza bruta aunque roten IPs.
+ * - Por IP: 30 fallos / 15 min → frena el barrido de muchas cuentas.
  *
- * El contador por cuenta impide la fuerza bruta distribuida con IPs rotativas,
- * que evadía el límite por-IP original.
- * Usa Redis para persistencia multi-instancia.
+ * Solo cuentan los fallos: consultar el estado del PIN o iniciar sesión bien
+ * no consume intentos, y un login correcto solo limpia el contador de ESA
+ * cuenta (no el de la IP, para que no sirva de "reinicio" a un atacante).
  */
 @Injectable()
 export class PinRateLimiterService {
@@ -20,50 +23,37 @@ export class PinRateLimiterService {
 
   constructor(private readonly redis: RedisService) {}
 
-  /**
-   * Verifica si se permite un intento de PIN. Cuenta contra el límite por IP y,
-   * si se provee, contra el límite por cuenta. Retorna false si CUALQUIERA de
-   * los dos límites se supera.
-   */
-  async checkLimit(ip: string, identificationNumber?: string): Promise<boolean> {
-    const ipOk = await this.bump(`pin:attempts:ip:${ip}`, MAX_ATTEMPTS_IP);
-    if (!ipOk) {
-      this.logger.warn(`[PIN Rate Limit] IP ${ip} bloqueada por exceso de intentos`);
-      return false;
-    }
-
-    if (identificationNumber) {
-      const accountOk = await this.bump(
-        `pin:attempts:acct:${identificationNumber}`,
-        MAX_ATTEMPTS_ACCOUNT,
-      );
-      if (!accountOk) {
-        this.logger.warn(
-          `[PIN Rate Limit] Cuenta ${identificationNumber} bloqueada por exceso de intentos`,
-        );
-        return false;
-      }
-    }
-
-    return true;
+  /** true si la IP o la cuenta superaron el máximo de fallos en la ventana. */
+  async isBlocked(ip: string, identificationNumber: string): Promise<boolean> {
+    const [ipFails, accountFails] = await Promise.all([
+      this.redis.get(ipKey(ip)),
+      this.redis.get(accountKey(identificationNumber)),
+    ]);
+    return (
+      Number(ipFails ?? 0) >= MAX_FAILURES_IP ||
+      Number(accountFails ?? 0) >= MAX_FAILURES_ACCOUNT
+    );
   }
 
-  /** Incrementa un contador con TTL en el primer intento; false si excede max. */
-  private async bump(key: string, max: number): Promise<boolean> {
+  /** Registra un intento fallido contra la IP y la cuenta. */
+  async registerFailure(ip: string, identificationNumber: string): Promise<void> {
+    const [ipFails, accountFails] = await Promise.all([
+      this.bump(ipKey(ip)),
+      this.bump(accountKey(identificationNumber)),
+    ]);
+    if (accountFails === MAX_FAILURES_ACCOUNT || ipFails === MAX_FAILURES_IP) {
+      this.logger.warn(`[PIN] Bloqueo temporal por intentos fallidos (ip ${ip})`);
+    }
+  }
+
+  /** Limpia el contador de la cuenta tras un inicio de sesión correcto. */
+  async reset(identificationNumber: string): Promise<void> {
+    await this.redis.del(accountKey(identificationNumber));
+  }
+
+  private async bump(key: string): Promise<number> {
     const count = await this.redis.incr(key);
-    if (count === 1) {
-      await this.redis.expire(key, WINDOW_SECONDS);
-    }
-    return count <= max;
-  }
-
-  /**
-   * Reinicia los contadores (IP y cuenta) al autenticar exitosamente.
-   */
-  async resetLimit(ip: string, identificationNumber?: string): Promise<void> {
-    await this.redis.del(`pin:attempts:ip:${ip}`);
-    if (identificationNumber) {
-      await this.redis.del(`pin:attempts:acct:${identificationNumber}`);
-    }
+    if (count === 1) await this.redis.expire(key, WINDOW_SECONDS);
+    return count;
   }
 }

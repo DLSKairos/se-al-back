@@ -43,4 +43,6 @@ USER appuser
 EXPOSE 3000
 
 # No copiar .env — inyectar vía variables de entorno del orquestador (Fix #24)
-CMD ["node", "dist/main"]
+# Aplica las migraciones pendientes y arranca. Si la plataforma tiene un paso de
+# "release" propio, mueve allí `npx prisma migrate deploy` y deja solo el node.
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main"]

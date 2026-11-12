@@ -1,8 +1,9 @@
-import { IsNotEmpty, IsString, Matches } from 'class-validator';
+import { IsNotEmpty, IsString, Matches, MaxLength } from 'class-validator';
 
 export class PinSetDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(50)
   identification_number: string;
 
   @IsString()

@@ -34,7 +34,9 @@ export class FormFieldsController {
 
   /**
    * Lista todos los campos del template ordenados por `order`.
+   * Solo ADMIN: el operario recibe los campos junto con la plantilla activa.
    */
+  @Roles('ADMIN')
   @Get()
   findAll(
     @Param('templateId') templateId: string,
@@ -82,7 +84,7 @@ export class FormFieldsController {
     @Body() dto: UpdateFormFieldDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.formFieldsService.update(fieldId, templateId, user.orgId, dto);
+    return this.formFieldsService.update(templateId, fieldId, user.orgId, dto);
   }
 
   /**
@@ -96,6 +98,6 @@ export class FormFieldsController {
     @Param('fieldId') fieldId: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.formFieldsService.remove(fieldId, templateId, user.orgId);
+    return this.formFieldsService.remove(templateId, fieldId, user.orgId);
   }
 }

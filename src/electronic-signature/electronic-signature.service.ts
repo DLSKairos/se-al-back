@@ -16,7 +16,6 @@ import {
 } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
-import { RedisService } from '../redis/redis.service';
 import { FormApprovalService } from '../form-approval/form-approval.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SignatureFileStorageService } from './signature-file-storage.service';
@@ -36,9 +35,6 @@ import { UpdateSignatureConfigDto } from './dto/update-signature-config.dto';
 import { ReadingLogEntryDto } from './dto/reading-log-entry.dto';
 import { StrokeVectorDto } from './dto/stroke-vector.dto';
 
-/** Clave Redis para cache de tokens activos: firma_token:<token> → submissionId */
-const REDIS_TOKEN_PREFIX = 'firma_token:';
-
 /** TTL por defecto del token de firma en horas (configurable vía env) */
 const DEFAULT_TOKEN_TTL_HOURS = 2;
 
@@ -48,7 +44,6 @@ export class ElectronicSignatureService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly redis: RedisService,
     private readonly fileStorage: SignatureFileStorageService,
     private readonly config: ConfigService,
     private readonly formApproval: FormApprovalService,
@@ -126,8 +121,16 @@ export class ElectronicSignatureService {
    *
    * Retorna el link de WhatsApp con mensaje precompletado.
    */
-  async createSignatureToken(orgId: string, dto: CreateSignatureTokenDto) {
-    const submission = await this.requireSubmission(dto.form_submission_id, orgId);
+  async createSignatureToken(
+    orgId: string,
+    dto: CreateSignatureTokenDto,
+    ownerId?: string,
+  ) {
+    const submission = await this.requireSubmission(
+      dto.form_submission_id,
+      orgId,
+      ownerId,
+    );
     const signer = await this.requireExternalSigner(dto.external_signer_id, orgId);
 
     // Invalidar tokens previos activos para el mismo par (evitar links huérfanos)
@@ -156,14 +159,6 @@ export class ElectronicSignatureService {
         link_status: SignatureLinkStatus.SENT,
       },
     });
-
-    // Cachear en Redis para validación rápida en la ruta pública
-    const ttlSeconds = ttlHours * 3600;
-    await this.redis.set(
-      `${REDIS_TOKEN_PREFIX}${signatureToken.token}`,
-      dto.form_submission_id,
-      ttlSeconds,
-    );
 
     const frontendUrl = this.config.get<string>(
       'FRONTEND_URL',
@@ -343,6 +338,15 @@ export class ElectronicSignatureService {
     // Validar tiempo mínimo de lectura
     this.validateReadingTime(dto.reading_log, minSeconds);
 
+    // El log de lectura lo reporta el navegador; el servidor además exige que
+    // haya pasado ese tiempo desde que el firmante abrió el enlace.
+    const openedAt = signatureToken.viewed_at;
+    if (!openedAt || Date.now() - openedAt.getTime() < minSeconds * 1000) {
+      throw new UnprocessableEntityException(
+        `Debes revisar el documento al menos ${minSeconds} segundos antes de firmar.`,
+      );
+    }
+
     // S-05: validar section_or_field_id contra el conjunto real del documento
     this.validateReadingLogIds(dto.reading_log, submission);
 
@@ -393,9 +397,6 @@ export class ElectronicSignatureService {
       throw err;
     }
 
-    // Invalidar cache Redis del token
-    await this.redis.del(`${REDIS_TOKEN_PREFIX}${token}`);
-
     this.logger.log(
       `Firma EXTERNA registrada: submission=${submission.id} signer=${signer.id} record=${record.id}`,
     );
@@ -441,8 +442,13 @@ export class ElectronicSignatureService {
     ipAddress: string,
     userAgent: string,
     formApprovalService?: { checkAutoApproval(submissionId: string): Promise<void> },
+    session: { ownerId?: string; webauthn: boolean } = { webauthn: false },
   ) {
-    const submission = await this.requireSubmission(submissionId, orgId);
+    const submission = await this.requireSubmission(
+      submissionId,
+      orgId,
+      session.ownerId,
+    );
 
     // Fast-path: verificar firma previa (no atómico, pero reduce carga en el constraint)
     const existing = await this.prisma.signatureRecord.findFirst({
@@ -489,7 +495,8 @@ export class ElectronicSignatureService {
           stroke_vectors: dto.stroke_vectors as unknown as Prisma.InputJsonValue,
           document_hash: documentHash,
           hash_version: HASH_VERSION,
-          webauthn_session: dto.webauthn_session_active ?? false,
+          // Evidencia tomada del JWT (cómo inició sesión), no de lo que diga el cliente
+          webauthn_session: session.webauthn,
         },
         select: { id: true, signed_at: true, document_hash: true },
       });
@@ -527,8 +534,12 @@ export class ElectronicSignatureService {
   /**
    * Lista todos los firmantes de un submission con su estado actual.
    */
-  async getSubmissionSignatureStatus(submissionId: string, orgId: string) {
-    await this.requireSubmission(submissionId, orgId);
+  async getSubmissionSignatureStatus(
+    submissionId: string,
+    orgId: string,
+    ownerId?: string,
+  ) {
+    await this.requireSubmission(submissionId, orgId, ownerId);
 
     const [externalTokens, internalRecords, config] = await Promise.all([
       this.prisma.signatureToken.findMany({
@@ -570,7 +581,17 @@ export class ElectronicSignatureService {
       }),
     ]);
 
-    const external = externalTokens.map((t) => ({
+    // Un firmante puede tener varios enlaces (regenerados): se muestra el
+    // firmado si existe, o el más reciente.
+    const currentBySigner = new Map<string, (typeof externalTokens)[number]>();
+    for (const t of externalTokens) {
+      const prev = currentBySigner.get(t.external_signer_id);
+      if (!prev || prev.link_status !== SignatureLinkStatus.SIGNED) {
+        currentBySigner.set(t.external_signer_id, t);
+      }
+    }
+
+    const external = [...currentBySigner.values()].map((t) => ({
       type: 'EXTERNAL' as const,
       signer_id: t.external_signer.id,
       name: t.external_signer.name,
@@ -615,8 +636,12 @@ export class ElectronicSignatureService {
    * vs JSON.stringify difieren). Se marcan con valid=null y reason=HASH_V1_NO_VERIFICABLE
    * para no romper el historial de auditoría pre-migración.
    */
-  async verifyDocumentIntegrity(submissionId: string, orgId: string) {
-    const submission = await this.requireSubmission(submissionId, orgId);
+  async verifyDocumentIntegrity(
+    submissionId: string,
+    orgId: string,
+    ownerId?: string,
+  ) {
+    const submission = await this.requireSubmission(submissionId, orgId, ownerId);
 
     const records = await this.prisma.signatureRecord.findMany({
       where: { submission_id: submissionId },
@@ -852,10 +877,22 @@ export class ElectronicSignatureService {
     return loc;
   }
 
-  /** Verifica que el submission existe y pertenece a la org; retorna con include */
-  private async requireSubmission(submissionId: string, orgId: string) {
+  /**
+   * Verifica que el submission existe y pertenece a la org; retorna con include.
+   * Si se pasa `ownerId` (cuando quien llama es OPERATOR) además debe ser SU envío:
+   * un operario no puede firmar, pedir firmas ni consultar permisos de otros.
+   */
+  private async requireSubmission(
+    submissionId: string,
+    orgId: string,
+    ownerId?: string,
+  ) {
     const submission = await this.prisma.formSubmission.findFirst({
-      where: { id: submissionId, org_id: orgId },
+      where: {
+        id: submissionId,
+        org_id: orgId,
+        ...(ownerId && { submitted_by: ownerId }),
+      },
       include: {
         template: {
           include: {
@@ -947,9 +984,9 @@ export class ElectronicSignatureService {
     const validIds = new Set<string>();
     for (const v of submission.values) {
       validIds.add(v.field_id); // ID del campo
-      if (v.field.section) {
-        validIds.add(v.field.section); // nombre de la sección (usado como ID por externos)
-      }
+      // Nombre de la sección (usado como ID por externos). Los campos sin sección
+      // se muestran agrupados en "General" (ver buildSectionedContent).
+      validIds.add(v.field.section ?? 'General');
     }
 
     const invalidIds = readingLog
@@ -1001,12 +1038,15 @@ export class ElectronicSignatureService {
       },
     });
 
-    // Firmantes internos: records firmados en o antes del cutoff
+    // Firmantes internos que YA habían firmado antes del cutoff. Al verificar
+    // (asOf = signed_at del record) la comparación es estricta para excluir al
+    // propio record: cuando se calculó su hash, ese record aún no existía. Con
+    // "<=" toda firma interna se reportaba como alterada nada más firmarse.
     const internalRecords = await this.prisma.signatureRecord.findMany({
       where: {
         submission_id: submission.id,
         signer_type: SignerType.INTERNAL,
-        signed_at: { lte: cutoff },
+        signed_at: asOf ? { lt: cutoff } : { lte: cutoff },
       },
       include: {
         internal_user: { select: { id: true, name: true, identification_number: true } },

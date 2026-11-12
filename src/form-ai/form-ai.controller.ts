@@ -11,6 +11,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
 import { FormAiService } from './form-ai.service';
 import { GenerateFromDescriptionDto } from './dto/generate-from-description.dto';
@@ -30,6 +31,8 @@ const ALLOWED_MIMETYPES = [
 ];
 
 
+// Cada llamada consume la API de IA (costo): 15 por minuto por usuario
+@Throttle({ short: { ttl: 60_000, limit: 15 } })
 @Controller('form-ai')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('ADMIN')

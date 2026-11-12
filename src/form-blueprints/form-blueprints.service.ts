@@ -2,7 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { cacheKeys } from '../common/cache-keys';
-import { ensureUniqueKeys } from '../common/utils/form-keys.util';
+import { Prisma } from '@prisma/client';
+import { ensureUniqueKeys, normalizeOptions } from '../common/utils/form-keys.util';
 import { CreateFormBlueprintDto } from './dto/create-form-blueprint.dto';
 import { QueryFormBlueprintsDto } from './dto/query-form-blueprints.dto';
 
@@ -85,7 +86,7 @@ export class FormBlueprintsService {
             key: f.key,
             type: f.type ?? 'TEXT',
             required: f.required ?? true,
-            options: f.options ?? null,
+            options: normalizeOptions(f.options) ?? Prisma.JsonNull,
             section: f.section ?? null,
             placeholder: f.placeholder ?? null,
           })),

@@ -125,7 +125,7 @@ describe('UsersService — integration', () => {
       const target = await createTestUser(prisma, org.id, { name: 'Operario' });
 
       await expect(
-        service.update(target.id, org.id, { role: UserRole.ADMIN }, UserRole.ADMIN),
+        service.update(target.id, { role: UserRole.ADMIN }, { sub: 'admin-x', orgId: org.id, role: UserRole.ADMIN }),
       ).rejects.toThrow(ForbiddenException);
     });
 
@@ -136,9 +136,8 @@ describe('UsersService — integration', () => {
       await expect(
         service.update(
           target.id,
-          org.id,
           { role: UserRole.SUPER_ADMIN },
-          UserRole.SUPER_ADMIN,
+          { sub: 'super-x', orgId: org.id, role: UserRole.SUPER_ADMIN },
         ),
       ).rejects.toThrow(ForbiddenException);
     });
@@ -149,16 +148,15 @@ describe('UsersService — integration', () => {
 
       const updated = await service.update(
         target.id,
-        org.id,
         { role: UserRole.ADMIN },
-        UserRole.SUPER_ADMIN,
+        { sub: 'super-x', orgId: org.id, role: UserRole.SUPER_ADMIN },
       );
       expect(updated.role).toBe(UserRole.ADMIN);
     });
   });
 
   describe('findAll()', () => {
-    it('should return only active users of the requesting org', async () => {
+    it('should return the users of the requesting org', async () => {
       const org = await createTestOrg(prisma);
       await createTestUser(prisma, org.id, { name: 'User A' });
       await createTestUser(prisma, org.id, { name: 'User B' });
@@ -179,14 +177,17 @@ describe('UsersService — integration', () => {
       expect(users).toHaveLength(0);
     });
 
-    it('should not return inactive users', async () => {
+    it('should list inactive users after the active ones, flagged as inactive', async () => {
       const org = await createTestOrg(prisma);
-      await createTestUser(prisma, org.id, { name: 'Active User' });
-      await createTestUser(prisma, org.id, { name: 'Inactive User', is_active: false });
+      await createTestUser(prisma, org.id, { name: 'Zeta Activo' });
+      await createTestUser(prisma, org.id, { name: 'Alfa Inactivo', is_active: false });
 
       const users = await service.findAll(org.id);
-      expect(users).toHaveLength(1);
-      expect(users[0].name).toBe('Active User');
+
+      expect(users.map((u) => [u.name, u.is_active])).toEqual([
+        ['Zeta Activo', true],
+        ['Alfa Inactivo', false],
+      ]);
     });
   });
 
@@ -218,20 +219,20 @@ describe('UsersService — integration', () => {
       const org = await createTestOrg(prisma);
       const user = await createTestUser(prisma, org.id);
 
-      await service.softDelete(user.id, org.id);
+      await service.softDelete(user.id, { sub: 'admin-x', orgId: org.id, role: UserRole.ADMIN });
 
       const updated = await prisma.user.findUnique({ where: { id: user.id } });
       expect(updated?.is_active).toBe(false);
     });
 
-    it('should not appear in findAll after soft delete', async () => {
+    it('should still be listed (as inactive) after soft delete so it can be reactivated', async () => {
       const org = await createTestOrg(prisma);
       const user = await createTestUser(prisma, org.id);
 
-      await service.softDelete(user.id, org.id);
+      await service.softDelete(user.id, { sub: 'admin-x', orgId: org.id, role: UserRole.ADMIN });
 
       const users = await service.findAll(org.id);
-      expect(users.find((u) => u.id === user.id)).toBeUndefined();
+      expect(users.find((u) => u.id === user.id)?.is_active).toBe(false);
     });
   });
 });

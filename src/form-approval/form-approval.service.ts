@@ -98,9 +98,16 @@ export class FormApprovalService {
     let signaturesComplete = true;
 
     if (hasSignatureRequirement) {
-      // Verificar tokens externos pendientes
+      // Un firmante externo está pendiente si NINGUNO de sus enlaces fue firmado.
+      // (Al regenerar un enlace el anterior queda invalidado pero sin firmar; si
+      // se contara por enlace, el envío nunca podría aprobarse.)
+      const signedSigners = new Set(
+        submission.signature_tokens
+          .filter((t) => t.link_status === 'SIGNED')
+          .map((t) => t.external_signer_id),
+      );
       const pendingExternalTokens = submission.signature_tokens.filter(
-        (t) => t.link_status !== 'SIGNED',
+        (t) => !signedSigners.has(t.external_signer_id),
       );
 
       // Verificar si se requiere firma interna y si existe
@@ -219,7 +226,7 @@ export class FormApprovalService {
         type: NotificationType.FORM_REJECTED,
         title: 'Formulario rechazado',
         body: `Tu formulario "${submission.template.name}" fue rechazado. Motivo: ${reason.trim()}`,
-        deep_link: `/form/${submission.id}`,
+        deep_link: '/permisos',
         created_by_admin_id: adminId,
       })
       .catch((err) => {
@@ -315,7 +322,7 @@ export class FormApprovalService {
       type: NotificationType.FORM_APPROVED,
       title: 'Formulario aprobado',
       body: `Tu formulario "${submission.template.name}" fue aprobado automáticamente.`,
-      deep_link: `/form/${submission.id}`,
+      deep_link: '/permisos',
     });
 
     // Notificar a todos los ADMINs activos de la org

@@ -122,7 +122,18 @@ async function main(): Promise<void> {
 
   // ─── 4. USERS ─────────────────────────────────────────────
 
-  const pinHash = await bcrypt.hash('1234', 10);
+  // El seed crea un SUPER_ADMIN: en producción el PIN debe venir por variable
+  // de entorno y no puede ser el de demostración.
+  const seedPin = process.env.SEED_PIN ?? '1234';
+  if (
+    process.env.NODE_ENV === 'production' &&
+    (!/^\d{6,8}$/.test(seedPin) || /^(\d)\1+$/.test(seedPin) || seedPin === '123456')
+  ) {
+    throw new Error(
+      'En producción define SEED_PIN (6 a 8 dígitos, no trivial) antes de ejecutar el seed.',
+    );
+  }
+  const pinHash = await bcrypt.hash(seedPin, 10);
 
   const superAdminUser = await prisma.user.upsert({
     where: { identification_number: '1000000000' },

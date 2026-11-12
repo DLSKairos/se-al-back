@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString } from 'class-validator';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
 /**
  * DTO para el primer acceso por PIN. Además de la cédula y el PIN, exige el
@@ -8,6 +8,7 @@ import { IsNotEmpty, IsString } from 'class-validator';
 export class PinInitDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(50)
   identification_number: string;
 
   @IsString()

@@ -15,6 +15,8 @@ import { computePeriodKey } from '../common/utils/period-key.util';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { SubmissionQueryDto } from './dto/submission-query.dto';
 import { FormApprovalService } from '../form-approval/form-approval.service';
+import { isTemplateForJobTitle } from '../form-templates/form-templates.service';
+import { JwtPayload } from '../auth/dto/jwt-payload.dto';
 
 @Injectable()
 export class FormSubmissionsService {
@@ -30,20 +32,39 @@ export class FormSubmissionsService {
 
   // ─── Contexto ──────────────────────────────────────────────────────────────
 
-  async getContext(templateId: string, orgId: string, userId: string) {
-    return this.formValidity.getSubmissionContext(templateId, orgId, userId);
+  async getContext(templateId: string, user: JwtPayload) {
+    const context = await this.formValidity.getSubmissionContext(
+      templateId,
+      user.orgId,
+      user.sub,
+    );
+    this.assertCanFill(context.template, user);
+    return context;
+  }
+
+  /** Un OPERATOR solo llena plantillas ACTIVAS dirigidas a su cargo. */
+  private assertCanFill(
+    template: { status: FormTemplateStatus; target_job_titles: string[] },
+    user: JwtPayload,
+  ): void {
+    if (user.role !== 'OPERATOR') return;
+    if (
+      template.status !== FormTemplateStatus.ACTIVE ||
+      !isTemplateForJobTitle(template.target_job_titles, user.jobTitle)
+    ) {
+      throw new NotFoundException('Plantilla de formulario no encontrada');
+    }
   }
 
   // ─── Crear submission ──────────────────────────────────────────────────────
 
-  async create(
-    orgId: string,
-    submittedBy: string,
-    dto: CreateSubmissionDto,
-    workLocationId?: string,
-    geoLat?: number,
-    geoLng?: number,
-  ) {
+  async create(user: JwtPayload, dto: CreateSubmissionDto) {
+    const orgId = user.orgId;
+    const submittedBy = user.sub;
+    const workLocationId = dto.work_location_id;
+    const geoLat = dto.geo_lat;
+    const geoLng = dto.geo_lng;
+
     // Validar que work_location_id pertenezca a la org (Fix #12)
     if (workLocationId) {
       const loc = await this.prisma.workLocation.findFirst({
@@ -70,6 +91,7 @@ export class FormSubmissionsService {
         'Plantilla de formulario no encontrada o no está activa',
       );
     }
+    this.assertCanFill(template, user);
 
     // Calcular period_key
     const periodKey = computePeriodKey(
@@ -133,9 +155,14 @@ export class FormSubmissionsService {
 
   // ─── Consultas ─────────────────────────────────────────────────────────────
 
-  async findOne(id: string, orgId: string) {
+  /** Detalle de un envío. Un OPERATOR solo puede ver los suyos. */
+  async findOne(id: string, user: JwtPayload) {
     const submission = await this.prisma.formSubmission.findFirst({
-      where: { id, org_id: orgId },
+      where: {
+        id,
+        org_id: user.orgId,
+        ...(user.role === 'OPERATOR' && { submitted_by: user.sub }),
+      },
       include: {
         template: {
           include: { fields: { orderBy: { order: 'asc' } } },
@@ -248,19 +275,12 @@ export class FormSubmissionsService {
       return this.prisma.formSubmission.findUnique({ where: { id } });
     }
 
-    // Otras transiciones de estado (ej: DRAFT → SUBMITTED)
-    const submission = await this.prisma.formSubmission.findFirst({
-      where: { id, org_id: orgId },
-    });
-
-    if (!submission) {
-      throw new NotFoundException('Envío no encontrado');
-    }
-
-    return this.prisma.formSubmission.update({
-      where: { id },
-      data: { status },
-    });
+    // Ninguna otra transición es manual: el estado lo gobierna el flujo
+    // (envío → firmas → aprobación automática). Permitirlo dejaría a un admin
+    // devolver a "enviado" un documento ya aprobado o rechazado.
+    throw new BadRequestException(
+      'Solo es posible rechazar un envío. El resto de estados son automáticos.',
+    );
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────────────

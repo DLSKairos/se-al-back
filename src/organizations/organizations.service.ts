@@ -36,8 +36,11 @@ export class OrganizationsService {
     if (existing) {
       throw new ConflictException(`Ya existe una organización con el nombre "${dto.name}"`);
     }
+    // Se crea con su configuración de plan por defecto (STARTER: 10 usuarios, 2
+    // sedes). Sin ella la organización quedaba sin límites hasta que el
+    // superadmin guardara la configuración a mano.
     return this.prisma.organization.create({
-      data: { name: dto.name },
+      data: { name: dto.name, config: { create: { display_name: dto.name } } },
       select: { id: true, name: true, created_at: true },
     });
   }

@@ -1,10 +1,15 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsEmail,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
+  MaxLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -16,6 +21,9 @@ export class NotificationRecipientDto {
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(254)
+  @ValidateIf((o: NotificationRecipientDto) => o.type === 'email')
+  @IsEmail({}, { message: 'El destinatario de tipo email debe ser un correo válido' })
   value: string;
 }
 
@@ -28,20 +36,23 @@ export class CreateFormNotificationDto {
   trigger: NotificationTrigger;
 
   @IsArray()
+  @ArrayMaxSize(20)
   @ValidateNested({ each: true })
   @Type(() => NotificationRecipientDto)
   recipients: NotificationRecipientDto[];
 
   @IsArray()
-  @IsString({ each: true })
+  @IsIn(['push', 'email'], { each: true })
   channels: string[];
 
   @IsString()
   @IsOptional()
+  @MaxLength(200)
   subject?: string;
 
   @IsString()
   @IsOptional()
+  @MaxLength(2000)
   body?: string;
 
   @IsBoolean()

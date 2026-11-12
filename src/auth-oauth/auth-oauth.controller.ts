@@ -53,13 +53,11 @@ export class AuthOAuthController {
    */
   @Get('google/callback')
   async googleCallback(@Req() req: Request, @Res() res: Response) {
-    const callbackUrl = this.getCallbackUrl(req, '/auth/google/callback');
-    const currentUrl = this.getCurrentUrl(req);
-
-    const redirectTo = await this.oauthService.handleGoogleCallback(
-      callbackUrl,
-      currentUrl,
-    );
+    // Ante cualquier fallo se vuelve al frontend con un error legible, en vez de
+    // dejar al usuario frente a un JSON en el dominio del API.
+    const redirectTo = await this.oauthService
+      .handleGoogleCallback(this.queryString(req))
+      .catch(() => this.oauthService.errorRedirectUrl());
 
     return res.redirect(redirectTo);
   }
@@ -96,13 +94,11 @@ export class AuthOAuthController {
    */
   @Get('microsoft/callback')
   async microsoftCallback(@Req() req: Request, @Res() res: Response) {
-    const callbackUrl = this.getCallbackUrl(req, '/auth/microsoft/callback');
-    const currentUrl = this.getCurrentUrl(req);
-
-    const redirectTo = await this.oauthService.handleMicrosoftCallback(
-      callbackUrl,
-      currentUrl,
-    );
+    // Ante cualquier fallo se vuelve al frontend con un error legible, en vez de
+    // dejar al usuario frente a un JSON en el dominio del API.
+    const redirectTo = await this.oauthService
+      .handleMicrosoftCallback(this.queryString(req))
+      .catch(() => this.oauthService.errorRedirectUrl());
 
     return res.redirect(redirectTo);
   }
@@ -110,22 +106,12 @@ export class AuthOAuthController {
   // ─── Helpers ───────────────────────────────────────────────────────────────
 
   /**
-   * Reconstruye la URL del callback registrada en el proveedor OAuth.
-   * Usa el host real del request para soportar tanto localhost como producción.
+   * Query string del callback (?code=...&state=...). La URL base la pone el
+   * servicio desde la configuración (GOOGLE/MICROSOFT_CALLBACK_URL), nunca desde
+   * cabeceras del request (Host / X-Forwarded-Host son manipulables).
    */
-  private getCallbackUrl(req: Request, path: string): string {
-    const protocol = req.headers['x-forwarded-proto'] ?? req.protocol ?? 'https';
-    const host = req.headers['x-forwarded-host'] ?? req.headers.host ?? 'localhost:3000';
-    return `${protocol}://${host}${path}`;
-  }
-
-  /**
-   * Reconstruye la URL completa del request actual (con query params).
-   * openid-client necesita la URL completa para extraer el code y state.
-   */
-  private getCurrentUrl(req: Request): string {
-    const protocol = req.headers['x-forwarded-proto'] ?? req.protocol ?? 'https';
-    const host = req.headers['x-forwarded-host'] ?? req.headers.host ?? 'localhost:3000';
-    return `${protocol}://${host}${req.originalUrl}`;
+  private queryString(req: Request): string {
+    const i = req.originalUrl.indexOf('?');
+    return i === -1 ? '' : req.originalUrl.slice(i);
   }
 }

@@ -9,6 +9,15 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 import { MailService } from '../mail/mail.service';
 
+/** El cuerpo lo escribe un admin: se escapa para que no inyecte HTML en el correo. */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 interface NotificationRecipients {
   type: 'role' | 'email' | 'department';
   value: string; // rol, email fijo o departmentId
@@ -140,7 +149,7 @@ export class FormNotificationsService {
     await Promise.allSettled(
       emails.map((to) =>
         this.mail
-          .sendEmail(to, subject, `<p>${body.replace(/\n/g, '<br>')}</p>`, body)
+          .sendEmail(to, subject, `<p>${escapeHtml(body).replace(/\n/g, '<br>')}</p>`, body)
           .catch((err) => {
             this.logger.error(
               `[FormNotifications] Error enviando email a ${to}: ${(err as Error).message}`,

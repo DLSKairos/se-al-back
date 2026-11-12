@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import * as fs from 'fs';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import * as compression from 'compression';
@@ -19,23 +20,45 @@ function getHttpsOptions(): { key: Buffer; cert: Buffer } | undefined {
   }
 }
 
-async function bootstrap() {
-  const httpsOptions = getHttpsOptions();
+/** En producción no se arranca con secretos débiles o de ejemplo. */
+function assertProductionSecrets(): void {
+  if (process.env.NODE_ENV !== 'production') return;
+  const secret = process.env.JWT_SECRET ?? '';
+  if (secret.length < 32) {
+    throw new Error(
+      'JWT_SECRET debe tener al menos 32 caracteres aleatorios en producción (openssl rand -hex 32).',
+    );
+  }
+  if (!process.env.FRONTEND_URL) {
+    throw new Error('FRONTEND_URL es obligatoria en producción (origen permitido por CORS).');
+  }
+}
 
-  const app = await NestFactory.create(AppModule, {
+async function bootstrap() {
+  assertProductionSecrets();
+
+  // Certificados locales solo en desarrollo: en el PaaS el TLS lo termina el proxy.
+  const httpsOptions =
+    process.env.NODE_ENV === 'production' ? undefined : getHttpsOptions();
+
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     ...(httpsOptions ? { httpsOptions } : {}),
   });
 
   // Confiar en el proxy reverso para req.ip correcto (Fix #5).
   // TRUST_PROXY_HOPS = nº de proxies delante de la app (LB + CDN = 2). Si es menor
   // que el real, todos los clientes aparecen con la IP del proxy.
-  app
-    .getHttpAdapter()
-    .getInstance()
-    .set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
+  app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 
   // Compresión gzip de respuestas (JSON grandes: plantillas, listados)
   app.use(compression());
+
+  // Los formularios envían fotos y firmas como data URL dentro del JSON:
+  // el límite por defecto (100 kb) rechazaba cualquier envío con foto.
+  app.useBodyParser('json', { limit: '12mb' });
+
+  // Cierra conexiones (BD, Redis) al recibir SIGTERM en cada redeploy.
+  app.enableShutdownHooks();
 
   app.setGlobalPrefix('api');
 
@@ -67,7 +90,8 @@ async function bootstrap() {
         return callback(null, true);
       }
       if (allowedOrigins.includes(origin)) return callback(null, true);
-      callback(new Error('Not allowed by CORS'));
+      // Origen no permitido: sin cabeceras CORS (el navegador bloquea), sin error 500
+      callback(null, false);
     },
     credentials: true,
   });

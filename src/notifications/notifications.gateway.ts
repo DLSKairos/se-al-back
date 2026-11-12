@@ -62,7 +62,8 @@ interface NotificationCreatedPayload {
       if (allowedOrigin && origin === allowedOrigin) {
         return callback(null, true);
       }
-      callback(new Error('Not allowed by CORS'));
+      // Origen no permitido: sin cabeceras CORS (el navegador bloquea), sin error 500
+      callback(null, false);
     },
     credentials: true,
   },

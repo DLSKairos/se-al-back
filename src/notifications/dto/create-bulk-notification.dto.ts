@@ -1,9 +1,11 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   ValidateIf,
 } from 'class-validator';
@@ -42,11 +44,15 @@ export class CreateBulkNotificationDto {
 
   @ValidateIf((o: CreateBulkNotificationDto) => o.target === BulkNotificationTarget.SPECIFIC)
   @IsArray()
+  @ArrayMaxSize(2000)
   @IsString({ each: true })
   @IsNotEmpty({ each: true })
   user_ids?: string[];
 
+  // Solo rutas internas de la app ("/admin/..."): nunca URLs externas
   @IsString()
   @IsOptional()
+  @MaxLength(200)
+  @Matches(/^\/(?![\/\\])/, { message: 'deep_link debe ser una ruta interna que empiece por /' })
   deep_link?: string;
 }

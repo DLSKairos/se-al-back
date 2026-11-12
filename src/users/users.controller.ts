@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Get,
   Param,
+  ParseBoolPipe,
   Patch,
   Post,
   UseGuards,
@@ -81,7 +82,7 @@ export class UsersController {
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.usersService.issueActivationCode(id, user.orgId);
+    return this.usersService.issueActivationCode(id, user);
   }
 
   /**
@@ -95,7 +96,7 @@ export class UsersController {
     @Body() dto: SetPinDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    // Obtener el identification_number del usuario a partir de su id
+    await this.usersService.assertCanManage(id, user);
     const target = await this.usersService.findOne(id, user.orgId);
     return this.pinService.setPin(target.identification_number, dto.pin, user.orgId);
   }
@@ -110,7 +111,7 @@ export class UsersController {
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.usersService.setPinEnabled(id, user.orgId, false);
+    return this.usersService.setPinEnabled(id, user, false);
   }
 
   /**
@@ -123,7 +124,7 @@ export class UsersController {
     @Body() dto: UpdateUserDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.usersService.update(id, user.orgId, dto, user.role);
+    return this.usersService.update(id, dto, user);
   }
 
   /**
@@ -133,10 +134,10 @@ export class UsersController {
   @Patch(':id/pin-enable')
   setPinEnabled(
     @Param('id') id: string,
-    @Body('enabled') enabled: boolean,
+    @Body('enabled', ParseBoolPipe) enabled: boolean,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.usersService.setPinEnabled(id, user.orgId, enabled);
+    return this.usersService.setPinEnabled(id, user, enabled);
   }
 
   /**
@@ -145,7 +146,22 @@ export class UsersController {
   @Roles('ADMIN')
   @Delete(':id')
   softDelete(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.usersService.softDelete(id, user.orgId);
+    return this.usersService.softDelete(id, user);
+  }
+
+  /**
+   * Activa o desactiva al usuario (lo que usa el panel de administración).
+   */
+  @Roles('ADMIN')
+  @Patch(':id/toggle')
+  async toggle(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    const target = await this.usersService.findOne(id, user.orgId);
+    if (target.is_active) {
+      await this.usersService.softDelete(id, user);
+    } else {
+      await this.usersService.reactivate(id, user);
+    }
+    return { is_active: !target.is_active };
   }
 
   /**
@@ -156,7 +172,7 @@ export class UsersController {
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.usersService.listWebAuthnCredentials(id, user.orgId);
+    return this.usersService.listWebAuthnCredentials(id, user);
   }
 
   /**
@@ -168,6 +184,6 @@ export class UsersController {
     @Param('credId') credId: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.usersService.revokeWebAuthnCredential(id, credId, user.orgId);
+    return this.usersService.revokeWebAuthnCredential(id, credId, user);
   }
 }

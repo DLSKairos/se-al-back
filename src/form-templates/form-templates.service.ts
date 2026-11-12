@@ -3,11 +3,24 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { FormTemplateStatus } from '@prisma/client';
+
+/**
+ * ¿Un OPERATOR con este cargo puede ver/llenar la plantilla?
+ * target_job_titles vacío → visible para todos los cargos.
+ */
+export function isTemplateForJobTitle(
+  targetJobTitles: string[],
+  jobTitle: string | undefined,
+): boolean {
+  if (targetJobTitles.length === 0) return true;
+  const normalized = (jobTitle ?? '').toLowerCase().trim();
+  return targetJobTitles.some((t) => t.toLowerCase().trim() === normalized);
+}
+import { FormTemplateStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { CACHE_TTL, cacheKeys } from '../common/cache-keys';
-import { ensureUniqueKeys } from '../common/utils/form-keys.util';
+import { ensureUniqueKeys, normalizeOptions } from '../common/utils/form-keys.util';
 import { CreateFormTemplateDto } from './dto/create-form-template.dto';
 import { UpdateFormTemplateDto } from './dto/update-form-template.dto';
 import { LIST_LIMITS } from '../common/list-limits';
@@ -53,13 +66,9 @@ export class FormTemplatesService {
     );
 
     if (userRole === 'OPERATOR') {
-      const normalizedJobTitle = userJobTitle.toLowerCase().trim();
-      return templates.filter((t) => {
-        if (t.target_job_titles.length === 0) return true;
-        return t.target_job_titles.some(
-          (title) => title.toLowerCase().trim() === normalizedJobTitle,
-        );
-      });
+      return templates.filter((t) =>
+        isTemplateForJobTitle(t.target_job_titles, userJobTitle),
+      );
     }
 
     return templates;
@@ -80,20 +89,34 @@ export class FormTemplatesService {
     return templates;
   }
 
-  async findOne(id: string, orgId: string) {
+  /**
+   * Detalle de una plantilla. Un OPERATOR solo accede a plantillas ACTIVAS
+   * dirigidas a su cargo, y nunca recibe la configuración de notificaciones
+   * (contiene correos de destinatarios).
+   */
+  async findOne(id: string, orgId: string, userRole?: string, userJobTitle?: string) {
+    const isOperator = userRole === 'OPERATOR';
+
     const template = await this.prisma.formTemplate.findFirst({
-      where: { id, org_id: orgId },
+      where: {
+        id,
+        org_id: orgId,
+        ...(isOperator && { status: FormTemplateStatus.ACTIVE }),
+      },
       include: {
         category: true,
         fields: { orderBy: { order: 'asc' } },
-        notifications: true,
+        notifications: !isOperator,
         creator: {
           select: { id: true, name: true },
         },
       },
     });
 
-    if (!template) {
+    if (
+      !template ||
+      (isOperator && !isTemplateForJobTitle(template.target_job_titles, userJobTitle))
+    ) {
       throw new NotFoundException('Plantilla de formulario no encontrada');
     }
 
@@ -107,6 +130,8 @@ export class FormTemplatesService {
     createdBy: string,
     dto: CreateFormTemplateDto,
   ) {
+    await this.assertCategoryInOrg(dto.category_id, orgId);
+
     const created = await this.prisma.$transaction(async (tx) => {
       const template = await tx.formTemplate.create({
         data: {
@@ -138,7 +163,7 @@ export class FormTemplatesService {
             key: f.key,
             type: f.type ?? 'TEXT',
             required: f.required ?? true,
-            options: f.options ?? null,
+            options: normalizeOptions(f.options) ?? Prisma.JsonNull,
             section: f.section ?? null,
             placeholder: f.placeholder ?? null,
             help_text: f.helpText ?? null,
@@ -173,6 +198,9 @@ export class FormTemplatesService {
 
   async update(id: string, orgId: string, dto: UpdateFormTemplateDto) {
     await this.assertExists(id, orgId);
+    if (dto.category_id !== undefined) {
+      await this.assertCategoryInOrg(dto.category_id, orgId);
+    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const template = await tx.formTemplate.update({
@@ -207,17 +235,19 @@ export class FormTemplatesService {
       if (dto.fields !== undefined) {
         const uniqueFields = ensureUniqueKeys(dto.fields);
 
-        // IDs que vienen del frontend (solo los que tienen ID válido)
-        const incomingIds = uniqueFields
-          .map((f) => f.id as string | undefined)
-          .filter((fid): fid is string => !!fid);
-
         // Campos que ya existen en BD para este template
         const existingFields = await tx.formField.findMany({
           where: { template_id: id },
           select: { id: true },
         });
         const existingIds = existingFields.map((f) => f.id);
+
+        // IDs que vienen del frontend y que pertenecen a ESTA plantilla.
+        // Un ID ajeno (de otra plantilla u otra organización) se trata como
+        // campo nuevo: nunca se actualiza un campo que no es de esta plantilla.
+        const incomingIds = uniqueFields
+          .map((f) => f.id as string | undefined)
+          .filter((fid): fid is string => !!fid && existingIds.includes(fid));
 
         // IDs a eliminar = los que ya existían y no vienen en el payload
         const toDeleteIds = existingIds.filter((eid) => !incomingIds.includes(eid));
@@ -246,17 +276,16 @@ export class FormTemplatesService {
             key: f.key,
             type: f.type ?? 'TEXT',
             required: f.required ?? true,
-            options: f.options ?? null,
+            options: normalizeOptions(f.options) ?? Prisma.JsonNull,
             section: f.section ?? null,
             placeholder: f.placeholder ?? null,
             help_text: f.helpText ?? null,
           };
 
           if (f.id && incomingIds.includes(f.id)) {
-            await tx.formField.upsert({
+            await tx.formField.update({
               where: { id: f.id },
-              update: fieldData,
-              create: { id: f.id, template_id: template.id, ...fieldData },
+              data: fieldData,
             });
           } else {
             await tx.formField.create({
@@ -336,6 +365,18 @@ export class FormTemplatesService {
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
+
+  private async assertCategoryInOrg(categoryId: string, orgId: string) {
+    const category = await this.prisma.formCategory.findFirst({
+      where: { id: categoryId, org_id: orgId },
+      select: { id: true },
+    });
+    if (!category) {
+      throw new BadRequestException(
+        'La categoría no existe o no pertenece a la organización',
+      );
+    }
+  }
 
   private async assertExists(id: string, orgId: string) {
     const template = await this.prisma.formTemplate.findFirst({

@@ -29,7 +29,7 @@ export class AuthService {
       ip,
       activationCode,
     );
-    const access_token = await this.generateJwt(user);
+    const access_token = await this.generateJwt(user, 'pin');
     return { access_token, user: this.toPublic(user) };
   }
 
@@ -39,7 +39,7 @@ export class AuthService {
     ip: string,
   ): Promise<{ access_token: string; user: UserPublic }> {
     const user = await this.pinService.verifyPin(identificationNumber, pin, ip);
-    const access_token = await this.generateJwt(user);
+    const access_token = await this.generateJwt(user, 'pin');
     return { access_token, user: this.toPublic(user) };
   }
 
@@ -53,7 +53,7 @@ export class AuthService {
       identificationNumber,
       webauthnResponse,
     );
-    const access_token = await this.generateJwt(user);
+    const access_token = await this.generateJwt(user, 'webauthn');
     return { access_token, user: this.toPublic(user) };
   }
 
@@ -67,13 +67,20 @@ export class AuthService {
       webauthnResponse,
       activationCode,
     );
-    const access_token = await this.generateJwt(user);
+    const access_token = await this.generateJwt(user, 'webauthn');
     return { access_token, user: this.toPublic(user) };
   }
 
   // ─── JWT ───────────────────────────────────────────────────────────────────
 
-  async generateJwt(user: User): Promise<string> {
+  /**
+   * `amr` registra CÓMO se autenticó el usuario. La firma electrónica lo usa
+   * como evidencia (sesión biométrica o no) en vez de confiar en el cliente.
+   */
+  async generateJwt(
+    user: User,
+    amr: 'pin' | 'webauthn' | 'oauth',
+  ): Promise<string> {
     const org = await this.prisma.organization.findUnique({
       where: { id: user.org_id },
       select: { name: true },
@@ -84,6 +91,7 @@ export class AuthService {
       orgName: org?.name ?? '',
       role: user.role,
       jobTitle: user.job_title,
+      amr,
     });
   }
 

@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as webpush from 'web-push';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertPublicHttpUrl } from '../common/utils/ssrf-guard.util';
 
 export interface PushPayload {
   title: string;
@@ -20,8 +21,12 @@ export class PushNotificationsService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
+    // VAPID_EMAIL puede venir con o sin el prefijo "mailto:" (evita "mailto:mailto:")
+    const vapidEmail = this.config
+      .get<string>('VAPID_EMAIL', 'admin@senal.app')
+      .replace(/^mailto:/i, '');
     webpush.setVapidDetails(
-      `mailto:${this.config.get<string>('VAPID_EMAIL', 'admin@senal.app')}`,
+      `mailto:${vapidEmail}`,
       this.config.getOrThrow<string>('VAPID_PUBLIC_KEY'),
       this.config.getOrThrow<string>('VAPID_PRIVATE_KEY'),
     );
@@ -69,6 +74,9 @@ export class PushNotificationsService implements OnModuleInit {
     userId: string,
     subscription: webpush.PushSubscription,
   ): Promise<void> {
+    // El servidor hará POST a este endpoint: debe ser un host público (anti-SSRF)
+    await assertPublicHttpUrl(subscription.endpoint);
+
     await this.prisma.pushSubscription.upsert({
       where: { user_id: userId },
       update: { subscription: subscription as object },

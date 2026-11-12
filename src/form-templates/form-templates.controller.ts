@@ -58,7 +58,7 @@ export class FormTemplatesController {
    */
   @Get(':id')
   findOne(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.formTemplatesService.findOne(id, user.orgId);
+    return this.formTemplatesService.findOne(id, user.orgId, user.role, user.jobTitle);
   }
 
   /**

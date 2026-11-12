@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -28,6 +29,7 @@ import { CreateSesionDto } from './dto/create-sesion.dto';
 import { UpdateSesionDto } from './dto/update-sesion.dto';
 import { CreateItemDto } from './dto/create-item.dto';
 import { UpdateItemDto } from './dto/update-item.dto';
+import { FirmarSesionDto } from './dto/firmar-sesion.dto';
 
 @Controller('inventarios')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -137,14 +139,18 @@ export class InventariosController {
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
     @UploadedFile() file: Express.Multer.File,
-    @Query('tipo') tipo: string,
-    @Query('itemId') itemId?: string,
+    @Query('tipo') tipoQuery?: string,
+    @Query('itemId') itemIdQuery?: string,
+    @Body('tipo') tipoBody?: string,
+    @Body('item_id') itemIdBody?: string,
   ) {
     if (!file) {
       throw new BadRequestException('Archivo no recibido o formato no soportado');
     }
+    // El frontend envía tipo e item_id en el cuerpo multipart
+    const itemId = itemIdBody ?? itemIdQuery;
     const ALLOWED_TIPOS = ['inicio_carga', 'fin_carga', 'item', 'general'];
-    const tipoFinal = tipo ?? 'general';
+    const tipoFinal = tipoBody ?? tipoQuery ?? 'general';
     if (!ALLOWED_TIPOS.includes(tipoFinal)) {
       throw new BadRequestException(`Tipo de foto inválido: ${tipoFinal}`);
     }
@@ -169,6 +175,8 @@ export class InventariosController {
 
   // ─── IA ────────────────────────────────────────────────────────────────────
 
+  // Consume la API de IA (costo): 10 por minuto por usuario
+  @Throttle({ short: { ttl: 60_000, limit: 10 } })
   @Roles('ADMIN', 'OPERATOR')
   @Post('extraer-factura')
   @UseInterceptors(
@@ -197,11 +205,7 @@ export class InventariosController {
   firmarSesion(
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
-    @Body()
-    dto: {
-      deposito?: { nombre: string; url: string };
-      agencia?: { nombre: string; url: string };
-    },
+    @Body() dto: FirmarSesionDto,
   ) {
     return this.inventariosService.firmarSesion(user.orgId, id, dto);
   }

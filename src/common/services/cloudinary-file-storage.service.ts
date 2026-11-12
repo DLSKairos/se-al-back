@@ -1,5 +1,6 @@
 import { OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'crypto';
 import { v2 as cloudinary } from 'cloudinary';
 
 export type CloudinaryResourceType = 'raw' | 'auto';
@@ -32,7 +33,8 @@ export abstract class CloudinaryFileStorageService implements OnModuleInit {
         {
           folder: this.folder,
           resource_type: this.resourceType,
-          public_id: `${Date.now()}`,
+          // Las URLs son públicas: el nombre debe ser imposible de adivinar
+          public_id: randomBytes(16).toString('hex'),
           use_filename: false,
         },
         (error, result) => {

@@ -56,11 +56,7 @@ export class FormSubmissionsController {
     @Param('templateId') templateId: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.formSubmissionsService.getContext(
-      templateId,
-      user.orgId,
-      user.sub,
-    );
+    return this.formSubmissionsService.getContext(templateId, user);
   }
 
   /**
@@ -69,7 +65,7 @@ export class FormSubmissionsController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   create(@Body() dto: CreateSubmissionDto, @CurrentUser() user: JwtPayload) {
-    return this.formSubmissionsService.create(user.orgId, user.sub, dto, dto.work_location_id, dto.geo_lat, dto.geo_lng);
+    return this.formSubmissionsService.create(user, dto);
   }
 
   /**
@@ -89,7 +85,7 @@ export class FormSubmissionsController {
    */
   @Get(':id')
   findOne(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.formSubmissionsService.findOne(id, user.orgId);
+    return this.formSubmissionsService.findOne(id, user);
   }
 
   /**

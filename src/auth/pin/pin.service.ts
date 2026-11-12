@@ -27,18 +27,11 @@ export class PinService {
   /**
    * Devuelve si el PIN está habilitado y configurado para el usuario.
    * Nunca lanza 404 para evitar enumeración de usuarios (Fix #6).
-   * Aplica rate limiting por IP (Fix #4).
+   * El límite de peticiones lo aplica @Throttle en el controller.
    */
   async getStatus(
     identificationNumber: string,
-    ip: string,
   ): Promise<{ pinEnabled: boolean; pinConfigured: boolean }> {
-    const allowed = await this.rateLimiter.checkLimit(ip, identificationNumber);
-    if (!allowed) {
-      // Devolver false genérico sin revelar estado (no lanzar para no enumerar)
-      return { pinEnabled: false, pinConfigured: false };
-    }
-
     const user = await this.prisma.user.findUnique({
       where: { identification_number: identificationNumber },
       select: { pin_enabled: true, pin_hash: true },
@@ -90,8 +83,7 @@ export class PinService {
   ): Promise<User> {
     this.validatePinFormat(pin);
 
-    const allowed = await this.rateLimiter.checkLimit(ip, identificationNumber);
-    if (!allowed) {
+    if (await this.rateLimiter.isBlocked(ip, identificationNumber)) {
       throw new UnauthorizedException(
         'Demasiados intentos fallidos. Intente nuevamente en 15 minutos.',
       );
@@ -102,19 +94,22 @@ export class PinService {
     });
 
     if (!user || !user.is_active) {
+      await this.rateLimiter.registerFailure(ip, identificationNumber);
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
     if (!user.pin_enabled || !user.pin_hash) {
+      await this.rateLimiter.registerFailure(ip, identificationNumber);
       throw new UnauthorizedException('PIN no configurado para este usuario');
     }
 
     const isValid = await bcrypt.compare(pin, user.pin_hash);
     if (!isValid) {
+      await this.rateLimiter.registerFailure(ip, identificationNumber);
       throw new UnauthorizedException('PIN incorrecto');
     }
 
-    await this.rateLimiter.resetLimit(ip, identificationNumber);
+    await this.rateLimiter.reset(identificationNumber);
     return user;
   }
 
@@ -134,8 +129,7 @@ export class PinService {
   ): Promise<User> {
     this.validatePinFormat(pin);
 
-    const allowed = await this.rateLimiter.checkLimit(ip, identificationNumber);
-    if (!allowed) {
+    if (await this.rateLimiter.isBlocked(ip, identificationNumber)) {
       throw new UnauthorizedException(
         'Demasiados intentos fallidos. Intente nuevamente en 15 minutos.',
       );
@@ -146,10 +140,12 @@ export class PinService {
     });
 
     if (!user || !user.is_active) {
+      await this.rateLimiter.registerFailure(ip, identificationNumber);
       throw new UnauthorizedException('Usuario no encontrado o inactivo');
     }
 
     if (user.pin_hash !== null) {
+      await this.rateLimiter.registerFailure(ip, identificationNumber);
       throw new ConflictException(
         'Este usuario ya tiene PIN. Usa /auth/pin/verify para ingresar.',
       );
@@ -162,6 +158,7 @@ export class PinService {
         activationCode,
       )
     ) {
+      await this.rateLimiter.registerFailure(ip, identificationNumber);
       throw new UnauthorizedException(
         'Código de activación inválido o expirado. Solicita uno nuevo a tu administrador.',
       );
@@ -180,7 +177,7 @@ export class PinService {
       },
     });
 
-    await this.rateLimiter.resetLimit(ip, identificationNumber);
+    await this.rateLimiter.reset(identificationNumber);
     return updated;
   }
 

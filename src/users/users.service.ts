@@ -38,9 +38,9 @@ export class UsersService {
    */
   async issueActivationCode(
     userId: string,
-    orgId: string,
+    requester: Requester,
   ): Promise<{ activation_code: string; expires_at: Date }> {
-    await this.assertExists(userId, orgId);
+    await this.assertCanManage(userId, requester);
 
     const code = randomToken(24);
     const expiresAt = new Date(Date.now() + ACTIVATION_TTL_MS);
@@ -59,8 +59,10 @@ export class UsersService {
   // ─── Consultas ─────────────────────────────────────────────────────────────
 
   async findAll(orgId: string) {
+    // Incluye inactivos (el panel los muestra con su estado y permite
+    // reactivarlos; la cédula es única, así que no se pueden volver a crear).
     return this.prisma.user.findMany({
-      where: { org_id: orgId, is_active: true },
+      where: { org_id: orgId },
       select: {
         id: true,
         org_id: true,
@@ -76,7 +78,7 @@ export class UsersService {
         // pin_hash excluido intencionalmente (Fix #2)
         // push_subscription excluido: contiene datos del dispositivo (Fix #2)
       },
-      orderBy: { name: 'asc' },
+      orderBy: [{ is_active: 'desc' }, { name: 'asc' }],
       take: LIST_LIMITS.USERS,
     });
   }
@@ -156,6 +158,7 @@ export class UsersService {
       throw new BadRequestException(`Rol inválido: ${dto.role}`);
     }
     this.assertCanAssignRole(dto.role as UserRole | undefined, requesterRole);
+    await this.assertWorkLocationInOrg(dto.work_location_id, orgId);
 
     // Fix seguridad C2: se emite un código de activación de un solo uso para el
     // primer acceso, que el admin debe entregar al trabajador por un canal
@@ -178,22 +181,32 @@ export class UsersService {
     });
 
     return {
-      ...user,
+      ...this.stripSecrets(user),
       activation_code: activationCode,
       activation_expires_at: activationExpiresAt,
     };
   }
 
-  async update(
-    id: string,
-    orgId: string,
-    dto: UpdateUserDto,
-    requesterRole: string,
-  ) {
-    await this.assertExists(id, orgId);
+  async update(id: string, dto: UpdateUserDto, requester: Requester) {
+    const orgId = requester.orgId;
+    const target = await this.assertCanManage(id, requester);
 
     // Fix seguridad C1: impedir escalada de privilegios vía cambio de rol.
-    this.assertCanAssignRole(dto.role as UserRole | undefined, requesterRole);
+    // Solo se evalúa si el rol realmente cambia (el panel envía siempre el rol),
+    // y el rol de un SUPER_ADMIN nunca se modifica desde esta API.
+    const newRole =
+      dto.role !== undefined &&
+      dto.role !== target.role &&
+      target.role !== UserRole.SUPER_ADMIN
+        ? (dto.role as UserRole)
+        : undefined;
+    this.assertCanAssignRole(newRole, requester.role);
+    if (newRole && id === requester.sub) {
+      throw new ForbiddenException('No puedes cambiar tu propio rol');
+    }
+    if (dto.work_location_id) {
+      await this.assertWorkLocationInOrg(dto.work_location_id, orgId);
+    }
 
     // Si cambia el número de identificación, verificar unicidad
     if (dto.identification_number) {
@@ -218,9 +231,9 @@ export class UsersService {
           identification_number: dto.identification_number,
         }),
         ...(dto.job_title !== undefined && { job_title: dto.job_title }),
-        ...(dto.role !== undefined && { role: dto.role as UserRole }),
+        ...(newRole && { role: newRole }),
         ...(dto.work_location_id !== undefined && {
-          work_location_id: dto.work_location_id,
+          work_location_id: dto.work_location_id || null,
         }),
       },
       include: { work_location: true },
@@ -228,15 +241,15 @@ export class UsersService {
 
     // Fix M1: propagar cambios de rol de inmediato invalidando el cache de auth.
     await this.invalidateAuthState(id);
-    return updated;
+    return this.stripSecrets(updated);
   }
 
   async setPinEnabled(
     id: string,
-    orgId: string,
+    requester: Requester,
     enabled: boolean,
   ): Promise<void> {
-    await this.assertExists(id, orgId);
+    await this.assertCanManage(id, requester);
 
     await this.prisma.user.update({
       where: { id },
@@ -248,8 +261,11 @@ export class UsersService {
     });
   }
 
-  async softDelete(id: string, orgId: string): Promise<void> {
-    await this.assertExists(id, orgId);
+  async softDelete(id: string, requester: Requester): Promise<void> {
+    if (id === requester.sub) {
+      throw new ForbiddenException('No puedes desactivar tu propia cuenta');
+    }
+    await this.assertCanManage(id, requester);
 
     await this.prisma.user.update({
       where: { id },
@@ -260,8 +276,33 @@ export class UsersService {
     await this.invalidateAuthState(id);
   }
 
-  async listWebAuthnCredentials(userId: string, orgId: string) {
-    await this.assertExists(userId, orgId);
+  /** Reactiva un usuario desactivado, respetando el límite de usuarios del plan. */
+  async reactivate(id: string, requester: Requester): Promise<void> {
+    await this.assertCanManage(id, requester);
+
+    if (requester.role !== UserRole.SUPER_ADMIN) {
+      const [config, active] = await Promise.all([
+        this.prisma.orgConfig.findUnique({
+          where: { org_id: requester.orgId },
+          select: { max_users: true, plan: true },
+        }),
+        this.prisma.user.count({
+          where: { org_id: requester.orgId, is_active: true },
+        }),
+      ]);
+      if (config && active >= config.max_users) {
+        throw new ForbiddenException(
+          `Tu plan ${config.plan} permite máximo ${config.max_users} usuarios. Contacta a Kairos para ampliar tu plan.`,
+        );
+      }
+    }
+
+    await this.prisma.user.update({ where: { id }, data: { is_active: true } });
+    await this.invalidateAuthState(id);
+  }
+
+  async listWebAuthnCredentials(userId: string, requester: Requester) {
+    await this.assertCanManage(userId, requester);
 
     return this.prisma.webAuthnCredential.findMany({
       where: { user_id: userId },
@@ -278,10 +319,9 @@ export class UsersService {
   async revokeWebAuthnCredential(
     userId: string,
     credentialId: string,
-    orgId: string,
+    requester: Requester,
   ): Promise<void> {
-    // Verificar que el usuario pertenece a la org
-    await this.assertExists(userId, orgId);
+    await this.assertCanManage(userId, requester);
 
     const credential = await this.prisma.webAuthnCredential.findFirst({
       where: { id: credentialId, user_id: userId },
@@ -298,14 +338,70 @@ export class UsersService {
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
 
-  private async assertExists(id: string, orgId: string): Promise<void> {
-    const user = await this.prisma.user.findFirst({
-      where: { id, org_id: orgId },
-      select: { id: true },
+  /**
+   * Jerarquía de gestión de cuentas (evita escalada de privilegios y toma de
+   * cuentas dentro de la organización):
+   * - SUPER_ADMIN gestiona a cualquiera de su org.
+   * - Cada usuario puede gestionarse a sí mismo.
+   * - ADMIN solo gestiona OPERATORs (nunca a otros ADMIN ni al SUPER_ADMIN).
+   * - OPERATOR no gestiona a nadie más.
+   */
+  async assertCanManage(targetId: string, requester: Requester) {
+    const target = await this.prisma.user.findFirst({
+      where: { id: targetId, org_id: requester.orgId },
+      select: { id: true, role: true },
     });
 
-    if (!user) {
+    if (!target) {
       throw new NotFoundException('Usuario no encontrado');
     }
+
+    const allowed =
+      requester.role === UserRole.SUPER_ADMIN ||
+      target.id === requester.sub ||
+      (requester.role === UserRole.ADMIN && target.role === UserRole.OPERATOR);
+
+    if (!allowed) {
+      throw new ForbiddenException(
+        'No tienes permiso para gestionar esta cuenta',
+      );
+    }
+
+    return target;
   }
+
+  private async assertWorkLocationInOrg(
+    workLocationId: string | undefined,
+    orgId: string,
+  ): Promise<void> {
+    if (!workLocationId) return;
+    const loc = await this.prisma.workLocation.findFirst({
+      where: { id: workLocationId, org_id: orgId },
+      select: { id: true },
+    });
+    if (!loc) {
+      throw new BadRequestException(
+        'La ubicación de trabajo no pertenece a la organización',
+      );
+    }
+  }
+
+  /** Quita de la respuesta los campos que nunca deben salir de la API. */
+  private stripSecrets<T extends Record<string, unknown>>(user: T) {
+    const {
+      pin_hash: _p,
+      activation_code_hash: _a,
+      oauth_access_token: _t,
+      oauth_refresh_token: _r,
+      ...safe
+    } = user;
+    return safe;
+  }
+}
+
+/** Datos mínimos del usuario autenticado que ejecuta la acción. */
+export interface Requester {
+  sub: string;
+  orgId: string;
+  role: string;
 }

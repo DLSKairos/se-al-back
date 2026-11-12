@@ -9,16 +9,25 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly config: ConfigService) {}
 
   onModuleInit() {
-    this.client = new Redis({
-      host: this.config.get<string>('REDIS_HOST', 'localhost'),
-      port: this.config.get<number>('REDIS_PORT', 6379),
-      password: this.config.get<string>('REDIS_PASSWORD'),
+    const options = {
       // Reconexión automática con backoff exponencial
-      retryStrategy: (times) => Math.min(times * 100, 3000),
+      retryStrategy: (times: number) => Math.min(times * 100, 3000),
       // Si Redis cae, los comandos fallan rápido en lugar de encolarse y colgar las requests
       maxRetriesPerRequest: 2,
       commandTimeout: 2000,
-    });
+    };
+
+    // REDIS_URL tiene prioridad: es lo que entregan los PaaS (Railway/Render/Fly),
+    // incluye contraseña y TLS (rediss://). REDIS_HOST/PORT quedan como respaldo local.
+    const url = this.config.get<string>('REDIS_URL');
+    this.client = url
+      ? new Redis(url, options)
+      : new Redis({
+          host: this.config.get<string>('REDIS_HOST', 'localhost'),
+          port: Number(this.config.get('REDIS_PORT', 6379)),
+          password: this.config.get<string>('REDIS_PASSWORD'),
+          ...options,
+        });
 
     this.client.on('error', (err: Error) => {
       new Logger(RedisService.name).error(`Connection error: ${err.message}`);

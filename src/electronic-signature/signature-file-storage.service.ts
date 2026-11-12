@@ -1,5 +1,6 @@
 import { Injectable, InternalServerErrorException, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'crypto';
 import { v2 as cloudinary } from 'cloudinary';
 
 /**
@@ -41,7 +42,7 @@ export class SignatureFileStorageService implements OnModuleInit {
     folder: 'cedulas' | 'selfies',
   ): Promise<string> {
     const cloudFolder = `senal/firmas/${orgId}/${folder}`;
-    const publicId = `${cloudFolder}/${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    const publicId = `${cloudFolder}/${randomBytes(16).toString('hex')}`;
 
     return new Promise((resolve, reject) => {
       const stream = cloudinary.uploader.upload_stream(

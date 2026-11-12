@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MagicLinkService } from '../magic-link/magic-link.service';
+import { RedisService } from '../redis/redis.service';
 import { CreateAdminDto } from './dto/create-admin.dto';
 
 /**
@@ -27,20 +28,20 @@ export class AdminManagementService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly magicLink: MagicLinkService,
+    private readonly redis: RedisService,
   ) {}
 
   // ─── Crear admin ──────────────────────────────────────────────────────────
 
   async createAdmin(orgId: string, createdById: string, dto: CreateAdminDto) {
-    // Verificar unicidad de email en la org
-    const existing = await this.prisma.user.findFirst({
-      where: { email: dto.email, org_id: orgId },
+    // El email es único en toda la plataforma (no solo en la org)
+    const existing = await this.prisma.user.findUnique({
+      where: { email: dto.email },
+      select: { id: true },
     });
 
     if (existing) {
-      throw new ConflictException(
-        'Ya existe un administrador con este email en la organización',
-      );
+      throw new ConflictException('Ya existe un usuario con este email');
     }
 
     // Si se proporciona identification_number, verificar unicidad global
@@ -162,6 +163,13 @@ export class AdminManagementService {
       data: { is_active: false },
     });
 
+    // Cortar el acceso de inmediato: sesión activa y enlaces de invitación vigentes
+    await this.redis.safeDel(`user:auth-state:${targetId}`);
+    await this.prisma.magicLinkToken.updateMany({
+      where: { user_id: targetId, used_at: null },
+      data: { used_at: new Date() },
+    });
+
     this.logger.log(
       `Admin ${targetId} desactivado por ${requesterId} (org ${orgId})`,
     );
@@ -188,6 +196,8 @@ export class AdminManagementService {
       where: { id: targetId },
       data: { is_active: true },
     });
+
+    await this.redis.safeDel(`user:auth-state:${targetId}`);
 
     this.logger.log(
       `Admin ${targetId} reactivado por ${requesterId} (org ${orgId})`,

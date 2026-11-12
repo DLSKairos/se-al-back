@@ -24,13 +24,24 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
+    // Errores 4xx de middlewares de Express (p. ej. cuerpo demasiado grande → 413)
+    // traen su propio status: se respeta en vez de convertirlos en 500.
+    const middlewareStatus = (exception as { status?: unknown })?.status;
+    const isClientError =
+      typeof middlewareStatus === 'number' &&
+      middlewareStatus >= 400 &&
+      middlewareStatus < 500;
+
     const status =
       exception instanceof HttpException
         ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+        : isClientError
+          ? (middlewareStatus as number)
+          : HttpStatus.INTERNAL_SERVER_ERROR;
 
     let message: string | string[] = 'Error interno del servidor';
     let error = 'Internal Server Error';
+    let code: string | undefined;
 
     if (exception instanceof HttpException) {
       const res = exception.getResponse();
@@ -42,7 +53,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
         const body = res as Record<string, unknown>;
         message = (body.message as string | string[]) ?? exception.message;
         error = (body.error as string) ?? exception.message;
+        // Código de error legible por el frontend (TOKEN_EXPIRED, TOKEN_USED...)
+        if (typeof body.code === 'string') code = body.code;
       }
+    } else if (isClientError) {
+      message = status === 413 ? 'La solicitud es demasiado grande' : 'Solicitud inválida';
+      error = message;
     } else if (exception instanceof Error) {
       // Error no-HTTP: loguear pero no exponer detalles internos
       this.logger.error(
@@ -58,6 +74,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       statusCode: status,
       message,
       error,
+      ...(code && { code }),
       path: request.url,
       timestamp: new Date().toISOString(),
     });

@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { DateTime } from 'luxon';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { AttendanceService } from './attendance.service';
 
-const CRON_LOCK_KEY = 'cron:attendance:autoclose';
-const CRON_LOCK_TTL = 86400; // 24 horas
+const CRON_LOCK_TTL = 23 * 3600; // menos de 24 h: no debe bloquear la ejecución del día siguiente
 
 @Injectable()
 export class AttendanceCronService {
@@ -23,15 +23,16 @@ export class AttendanceCronService {
    */
   @Cron('0 1 * * *', { timeZone: 'America/Bogota' })
   async autoCloseShifts(): Promise<void> {
-    const client = this.redis.getClient();
+    // A la 01:00 "hoy" ya es el día nuevo: las jornadas a cerrar son las de ayer.
+    const yesterday = DateTime.now()
+      .setZone('America/Bogota')
+      .minus({ days: 1 })
+      .toISODate()!;
 
-    // Adquirir lock: solo una instancia ejecuta por día
-    const acquired = await client.set(
-      CRON_LOCK_KEY,
-      '1',
-      'EX',
+    // Lock por fecha: solo una instancia ejecuta el cierre de cada día
+    const acquired = await this.redis.tryLock(
+      `cron:attendance:autoclose:${yesterday}`,
       CRON_LOCK_TTL,
-      'NX',
     );
 
     if (!acquired) {
@@ -52,7 +53,7 @@ export class AttendanceCronService {
 
       for (const { org_id } of orgsWithAttendance) {
         try {
-          const closed = await this.attendanceService.closeDay(org_id);
+          const closed = await this.attendanceService.closeDay(org_id, yesterday);
           totalClosed += closed;
 
           if (closed > 0) {

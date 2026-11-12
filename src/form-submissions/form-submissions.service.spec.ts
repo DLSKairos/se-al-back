@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { SubmissionStatus } from '@prisma/client';
 import { FormSubmissionsService } from './form-submissions.service';
 
@@ -104,42 +104,19 @@ describe('FormSubmissionsService — changeStatus', () => {
     });
   });
 
-  describe('OPERATOR permissions — transiciones de estado no sensitivas', () => {
-    it('should allow OPERATOR to change status to SUBMITTED', async () => {
-      mockFindFirst.mockResolvedValue(baseSubmission);
-      mockUpdate.mockResolvedValue({
-        ...baseSubmission,
-        status: SubmissionStatus.SUBMITTED,
-      });
-
-      const result = await service.changeStatus(
-        'sub-1',
-        'org-1',
-        SubmissionStatus.SUBMITTED,
-        'user-1',
-        'OPERATOR',
-      );
-
-      expect(result).not.toBeNull();
-      if (result) {
-        expect(result.status).toBe(SubmissionStatus.SUBMITTED);
-      }
-    });
-  });
-
-  describe('not found scenarios', () => {
-    it('should throw NotFoundException when submission does not exist for non-sensitive transition', async () => {
-      mockFindFirst.mockResolvedValue(null);
-
+  describe('otras transiciones', () => {
+    it('rechaza cualquier transición manual que no sea REJECTED y no toca la BD', async () => {
       await expect(
         service.changeStatus(
-          'nonexistent-id',
+          'sub-1',
           'org-1',
           SubmissionStatus.SUBMITTED,
-          'user-1',
-          'OPERATOR',
+          'admin-1',
+          'ADMIN',
         ),
-      ).rejects.toThrow(NotFoundException);
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockUpdate).not.toHaveBeenCalled();
     });
   });
 });

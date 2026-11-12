@@ -37,3 +37,22 @@ export function ensureUniqueKeys<T extends { key?: string; label: string }>(
     return { ...field, key };
   });
 }
+
+export type FieldOption = { label: string; value: string };
+
+/**
+ * Formato único de las opciones de SELECT/MULTISELECT en BD: [{ label, value }].
+ * El editor, la IA y los blueprints envían string[]; el formulario del operario
+ * y el modo juego leen objetos. Sin normalizar, las listas creadas en el editor
+ * llegaban vacías al operario y las del seed tumbaban el editor.
+ */
+export function normalizeOptions(options: unknown): FieldOption[] | null {
+  if (!Array.isArray(options) || options.length === 0) return null;
+  return options.map((o) => {
+    if (o && typeof o === 'object') {
+      const { label, value } = o as { label?: unknown; value?: unknown };
+      return { label: String(label ?? value ?? ''), value: String(value ?? label ?? '') };
+    }
+    return { label: String(o), value: String(o) };
+  });
+}

@@ -307,11 +307,18 @@ export class MagicLinkService {
       });
     }
 
-    // Marcar como usado
-    await this.prisma.magicLinkToken.update({
-      where: { id: record.id },
+    // Marcar como usado de forma atómica: si dos peticiones llegan a la vez,
+    // solo una encuentra used_at = null y la otra es rechazada.
+    const consumed = await this.prisma.magicLinkToken.updateMany({
+      where: { id: record.id, used_at: null },
       data: { used_at: new Date() },
     });
+    if (consumed.count === 0) {
+      throw new UnauthorizedException({
+        code: 'TOKEN_ALREADY_USED',
+        message: 'Este enlace ya fue utilizado. Solicita uno nuevo si es necesario.',
+      });
+    }
 
     this.logger.log(
       `[MagicLink] Token consumido — userId: ${record.user_id}, ` +
@@ -433,7 +440,15 @@ export class MagicLinkService {
   async getHistoryByOrg(orgId: string) {
     return this.prisma.magicLinkToken.findMany({
       where: { user: { org_id: orgId } },
-      include: {
+      // Sin el campo `token`: el historial no debe exponer enlaces utilizables
+      select: {
+        id: true,
+        user_id: true,
+        purpose: true,
+        expires_at: true,
+        used_at: true,
+        created_by_super_admin: true,
+        created_at: true,
         user: {
           select: { id: true, name: true, email: true, role: true },
         },

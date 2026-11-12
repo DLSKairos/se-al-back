@@ -91,7 +91,7 @@ export class ElectronicSignatureController {
     @Body() dto: CreateSignatureTokenDto,
   ) {
     await this.assertFeatureEnabled();
-    return this.signatureService.createSignatureToken(user.orgId, dto);
+    return this.signatureService.createSignatureToken(user.orgId, dto, this.ownerScope(user));
   }
 
   /**
@@ -117,6 +117,7 @@ export class ElectronicSignatureController {
     return this.signatureService.getSubmissionSignatureStatus(
       submissionId,
       user.orgId,
+      this.ownerScope(user),
     );
   }
 
@@ -145,6 +146,8 @@ export class ElectronicSignatureController {
       dto,
       ipAddress,
       userAgent,
+      undefined,
+      { ownerId: this.ownerScope(user), webauthn: user.amr === 'webauthn' },
     );
   }
 
@@ -159,7 +162,7 @@ export class ElectronicSignatureController {
     @Param('submissionId') submissionId: string,
   ) {
     await this.assertFeatureEnabled();
-    return this.signatureService.verifyDocumentIntegrity(submissionId, user.orgId);
+    return this.signatureService.verifyDocumentIntegrity(submissionId, user.orgId, this.ownerScope(user));
   }
 
   // ════════════════════════════════════════════════════════════════════════════
@@ -203,6 +206,11 @@ export class ElectronicSignatureController {
   }
 
   // ─── helpers ─────────────────────────────────────────────────────────────
+
+  /** Un OPERATOR solo opera sobre sus propios envíos; ADMIN sobre toda la org. */
+  private ownerScope(user: JwtPayload): string | undefined {
+    return user.role === 'OPERATOR' ? user.sub : undefined;
+  }
 
   /**
    * S-04: usa req.ip que Express resuelve correctamente a través del proxy

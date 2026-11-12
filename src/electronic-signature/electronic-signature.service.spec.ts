@@ -56,12 +56,6 @@ prisma.$transaction = jest.fn(async (arg: any) =>
   typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
 );
 
-const redis = {
-  set: jest.fn().mockResolvedValue(undefined),
-  get: jest.fn().mockResolvedValue(null),
-  del: jest.fn().mockResolvedValue(undefined),
-} as any;
-
 const fileStorage = {
   uploadPrivate: jest.fn(),
   generateSignedUrl: jest.fn(),
@@ -180,7 +174,7 @@ function buildToken(overrides: Partial<TokenFixture> = {}): TokenFixture {
     external_signer_id: 'ext-001',
     expires_at: futureDate(2),
     used_at: null,
-    viewed_at: null,
+    viewed_at: new Date(Date.now() - 5 * 60_000),
     link_status: SignatureLinkStatus.SENT,
     external_signer: {
       id: 'ext-001',
@@ -224,7 +218,6 @@ describe('ElectronicSignatureService', () => {
     jest.clearAllMocks();
     service = new ElectronicSignatureService(
       prisma,
-      redis,
       fileStorage,
       config,
       formApproval,
@@ -398,18 +391,20 @@ describe('ElectronicSignatureService', () => {
       );
     });
 
-    it('should delete the Redis cache key for the token after signing', async () => {
-      mockSignatureTokenFindUnique.mockResolvedValue(buildToken());
-
-      await service.signExternal(
-        'abc-token-xyz',
-        baseSignExternalDto as any,
-        '1.2.3.4',
-        'UA',
-        formApproval,
+    it('should reject signing before the minimum reading time has passed since opening', async () => {
+      mockSignatureTokenFindUnique.mockResolvedValue(
+        buildToken({ viewed_at: new Date() }),
       );
 
-      expect(redis.del).toHaveBeenCalledWith('firma_token:abc-token-xyz');
+      await expect(
+        service.signExternal(
+          'abc-token-xyz',
+          baseSignExternalDto as any,
+          '1.2.3.4',
+          'UA',
+          formApproval,
+        ),
+      ).rejects.toThrow('antes de firmar');
     });
 
     it('should call checkAutoApproval after successful sign', async () => {
@@ -515,7 +510,8 @@ describe('ElectronicSignatureService', () => {
       );
     });
 
-    it('should persist webauthn_session field from dto', async () => {
+    it('should take webauthn_session from the session, never from the dto', async () => {
+      // El cliente afirma sesión biométrica, pero la sesión real fue por PIN
       await service.signInternal(
         'sub-001',
         'user-operator-1',
@@ -524,9 +520,25 @@ describe('ElectronicSignatureService', () => {
         '1.2.3.4',
         'Chrome',
         formApproval,
+        { webauthn: false },
+      );
+      expect(mockSignatureRecordCreate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ webauthn_session: false }),
+        }),
       );
 
-      expect(mockSignatureRecordCreate).toHaveBeenCalledWith(
+      await service.signInternal(
+        'sub-001',
+        'user-operator-1',
+        'org-001',
+        baseSignInternalDto as any,
+        '1.2.3.4',
+        'Chrome',
+        formApproval,
+        { webauthn: true },
+      );
+      expect(mockSignatureRecordCreate).toHaveBeenLastCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ webauthn_session: true }),
         }),

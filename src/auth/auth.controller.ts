@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { PinService } from './pin/pin.service';
 import { WebAuthnService } from './webauthn/webauthn.service';
@@ -13,6 +14,13 @@ import { PinStatusDto } from './dto/pin-status.dto';
 import { PinSetDto } from './dto/pin-set.dto';
 import { PinVerifyDto } from './dto/pin-verify.dto';
 import { PinInitDto } from './dto/pin-init.dto';
+import {
+  WebAuthnIdentificationDto,
+  WebAuthnLoginFinishDto,
+  WebAuthnRegisterFinishDto,
+  WebAuthnRegisterInitBeginDto,
+  WebAuthnRegisterInitFinishDto,
+} from './dto/webauthn.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -31,12 +39,14 @@ export class AuthController {
   /**
    * Consulta si un usuario tiene PIN configurado.
    * Público: se usa antes del login para saber si mostrar el teclado PIN.
-   * Rate-limited por IP (Fix #4).
+   * Límite propio por IP: frena la enumeración de cédulas sin consumir los
+   * intentos de PIN de la cuenta.
    */
   @Public()
+  @Throttle({ short: { ttl: 60_000, limit: 20 } })
   @Post('pin/status')
-  pinStatus(@Body() dto: PinStatusDto, @Req() req: Request) {
-    return this.pinService.getStatus(dto.identification_number, this.extractIp(req));
+  pinStatus(@Body() dto: PinStatusDto) {
+    return this.pinService.getStatus(dto.identification_number);
   }
 
   /**
@@ -110,10 +120,10 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Post('webauthn/register/finish')
   webAuthnRegisterFinish(
-    @Body('attestationResponse') attestationResponse: Record<string, unknown>,
+    @Body() dto: WebAuthnRegisterFinishDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.webAuthnService.verifyRegistration(user.sub, attestationResponse as any);
+    return this.webAuthnService.verifyRegistration(user.sub, dto.attestationResponse as any);
   }
 
   /**
@@ -122,13 +132,10 @@ export class AuthController {
    */
   @Public()
   @Post('webauthn/register-init/begin')
-  webAuthnRegisterInitBegin(
-    @Body('identification_number') identificationNumber: string,
-    @Body('activation_code') activationCode: string,
-  ) {
+  webAuthnRegisterInitBegin(@Body() dto: WebAuthnRegisterInitBeginDto) {
     return this.webAuthnService.generateRegistrationOptionsByIdentification(
-      identificationNumber,
-      activationCode,
+      dto.identification_number,
+      dto.activation_code,
     );
   }
 
@@ -139,15 +146,11 @@ export class AuthController {
    */
   @Public()
   @Post('webauthn/register-init/finish')
-  webAuthnRegisterInitFinish(
-    @Body('identification_number') identificationNumber: string,
-    @Body('attestationResponse') attestationResponse: Record<string, unknown>,
-    @Body('activation_code') activationCode: string,
-  ) {
+  webAuthnRegisterInitFinish(@Body() dto: WebAuthnRegisterInitFinishDto) {
     return this.authService.registerWebAuthnAndLogin(
-      identificationNumber,
-      attestationResponse as any,
-      activationCode,
+      dto.identification_number,
+      dto.attestationResponse as any,
+      dto.activation_code,
     );
   }
 
@@ -156,27 +159,21 @@ export class AuthController {
    */
   @Public()
   @Post('webauthn/login/begin')
-  webAuthnLoginBegin(
-    @Body('identification_number') identificationNumber: string,
-  ) {
+  webAuthnLoginBegin(@Body() dto: WebAuthnIdentificationDto) {
     return this.webAuthnService.generateAuthenticationOptions(
-      identificationNumber,
+      dto.identification_number,
     );
   }
 
   /**
    * Verifica la respuesta del autenticador y devuelve un access_token.
-   * El body debe incluir identification_number, response y expectedChallenge.
    */
   @Public()
   @Post('webauthn/login/finish')
-  webAuthnLoginFinish(
-    @Body('identification_number') identificationNumber: string,
-    @Body('assertionResponse') assertionResponse: Record<string, unknown>,
-  ) {
+  webAuthnLoginFinish(@Body() dto: WebAuthnLoginFinishDto) {
     return this.authService.loginWithWebAuthn(
-      identificationNumber,
-      assertionResponse as any,
+      dto.identification_number,
+      dto.assertionResponse as any,
     );
   }
 }

@@ -23,6 +23,18 @@ interface CacheEntry {
 }
 
 const CACHE_TTL_MS = 30_000; // 30 segundos
+
+/**
+ * Flags activos por defecto cuando NO hay valor en Redis (lista separada por
+ * comas en FEATURE_FLAGS_ON). Sin esto, un Redis reiniciado o vacío apaga de
+ * golpe el login con Google, los magic links y la firma electrónica.
+ */
+const DEFAULT_ON = new Set(
+  (process.env.FEATURE_FLAGS_ON ?? '')
+    .split(',')
+    .map((f) => f.trim())
+    .filter(Boolean),
+);
 const REDIS_PREFIX = 'feature:';
 
 /**
@@ -76,7 +88,7 @@ export class FeatureFlagsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const raw = await this.redis.get(`${REDIS_PREFIX}${flag}`);
-    const value = this.parseValue(raw);
+    const value = this.parseValue(raw, flag);
     this.setCache(flag, value);
     return value;
   }
@@ -91,7 +103,7 @@ export class FeatureFlagsService implements OnModuleInit, OnModuleDestroy {
     const values = await client.mget(...keys);
 
     KNOWN_FLAGS.forEach((flag, i) => {
-      const value = this.parseValue(values[i] ?? null);
+      const value = this.parseValue(values[i] ?? null, flag);
       this.setCache(flag, value);
     });
 
@@ -124,8 +136,8 @@ export class FeatureFlagsService implements OnModuleInit, OnModuleDestroy {
 
   // ─── helpers privados ──────────────────────────────────────────────
 
-  private parseValue(raw: string | null): boolean {
-    if (raw === null) return false;
+  private parseValue(raw: string | null, flag: string): boolean {
+    if (raw === null) return DEFAULT_ON.has(flag);
     return raw === 'on' || raw === 'true' || raw === '1';
   }
 

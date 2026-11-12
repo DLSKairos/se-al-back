@@ -9,8 +9,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PushNotificationsService, PushPayload } from './push-notifications.service';
-import { PushSubscriptionDto } from './dto/push-subscription.dto';
+import { PushNotificationsService } from './push-notifications.service';
+import { PushSubscriptionDto, PushTestDto } from './dto/push-subscription.dto';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -68,13 +68,11 @@ export class PushNotificationsController {
   @Post('test')
   async sendTest(
     @CurrentUser() user: JwtPayload,
-    @Body() payload: PushPayload,
+    @Body() payload: PushTestDto,
   ) {
     await this.pushService.sendToUser(user.sub, {
       title: payload.title ?? 'Notificación de prueba',
       body: payload.body ?? 'El sistema de notificaciones push está funcionando correctamente.',
-      icon: payload.icon,
-      url: payload.url,
     });
     return { sent: true };
   }
