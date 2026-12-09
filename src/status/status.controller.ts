@@ -1,4 +1,5 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import { Request } from 'express';
 import { StatusService } from './status.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
@@ -10,11 +11,28 @@ import { JwtPayload } from '../auth/dto/jwt-payload.dto';
 export class StatusController {
   constructor(private readonly statusService: StatusService) {}
 
-  /** Health check público para la plataforma de despliegue. No expone datos. */
+  /**
+   * Health check liviano para Render (no toca la BD: si la BD tarda, Render no
+   * reinicia el servicio por error). `ip` es la IP del propio solicitante tal
+   * como la ve la app: sirve para comprobar TRUST_PROXY_HOPS tras desplegar.
+   */
   @Public()
   @Get('health')
-  health() {
-    return { status: 'ok' };
+  health(@Req() req: Request) {
+    return { status: 'ok', ip: req.ip };
+  }
+
+  /**
+   * Ping para UptimeRobot (cada 10 min): mantiene despierto el servicio gratuito
+   * de Render y comprueba que la base de datos y Redis responden. Si alguno
+   * falla responde 503, así UptimeRobot avisa de la caída.
+   */
+  @Public()
+  @Get('ping')
+  ping() {
+    return this.statusService.ping().catch(() => {
+      throw new ServiceUnavailableException('Base de datos o Redis no disponible');
+    });
   }
 
   /**

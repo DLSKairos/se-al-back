@@ -18,6 +18,14 @@ export class StatusService {
     private readonly redis: RedisService,
   ) {}
 
+  /** SELECT 1 en Postgres + PING en Redis. Lanza si alguno no responde. */
+  async ping() {
+    const started = Date.now();
+    await this.prisma.$queryRaw`SELECT 1`;
+    await this.redis.getClient().ping();
+    return { status: 'ok', db: 'ok', redis: 'ok', ms: Date.now() - started };
+  }
+
   async getUserContext(userId: string) {
     const cacheKey = `user_context:${userId}`;
     const cached = await this.redis.get(cacheKey);

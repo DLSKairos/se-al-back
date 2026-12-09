@@ -59,7 +59,11 @@ export class FeatureFlagsService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly redis: RedisService) {}
 
   async onModuleInit(): Promise<void> {
-    await this.refreshCache();
+    // Sin Redis al arrancar se usan los valores por defecto (FEATURE_FLAGS_ON)
+    // y el intervalo vuelve a intentarlo; no se impide el arranque de la API.
+    await this.refreshCache().catch((err: unknown) =>
+      this.logger.warn(`Feature flags no cargados al iniciar: ${String(err)}`),
+    );
     this.refreshInterval = setInterval(() => {
       this.refreshCache().catch((err: unknown) => {
         this.logger.error(
@@ -87,7 +91,8 @@ export class FeatureFlagsService implements OnModuleInit, OnModuleDestroy {
       return entry.value;
     }
 
-    const raw = await this.redis.get(`${REDIS_PREFIX}${flag}`);
+    // safeGet: si Redis falla se usa el valor por defecto en vez de dar error 500
+    const raw = await this.redis.safeGet(`${REDIS_PREFIX}${flag}`);
     const value = this.parseValue(raw, flag);
     this.setCache(flag, value);
     return value;

@@ -10,6 +10,7 @@ const mockMget = jest.fn();
 
 const redis = {
   get: mockRedisGet,
+  safeGet: mockRedisGet,
   set: mockRedisSet,
   getClient: jest.fn().mockReturnValue({
     mget: mockMget,

@@ -1,0 +1,143 @@
+# Blueprint de Render para SEÑAL (plan gratuito): API + app web + Postgres + Redis.
+# Render → New → Blueprint → elige este repo. Guía completa: docs/setup/render.md
+#
+# Los valores con `sync: false` se piden al crear el Blueprint (claves de
+# servicios externos y URLs). Todo va en la región "virginia" (la más cercana a
+# Colombia); API, base de datos y Redis deben estar en la misma región.
+
+services:
+  # ── API (NestJS) ──────────────────────────────────────────────────────────
+  - type: web
+    name: senal-api
+    runtime: node
+    plan: free
+    region: virginia
+    branch: main
+    # --include=dev: con NODE_ENV=production npm omite devDependencies y sin
+    # ellas no existe el CLI de Nest para compilar.
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
+    # El plan gratuito no tiene "pre-deploy": las migraciones corren al arrancar.
+    startCommand: npx prisma migrate deploy && node dist/main
+    healthCheckPath: /api/status/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: senal-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: senal-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 8h
+      # Proxies delante de la app (balanceador de Render). Verificar tras el
+      # primer despliegue con /api/status/health (ver guía).
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      # Postgres gratuito tiene pocas conexiones: 5 bastan para una instancia.
+      - key: DB_POOL_SIZE
+        value: "5"
+      - key: FEATURE_FLAGS_ON
+        value: electronic_signature,magic_link,superadmin_panel
+      - key: SIGNATURE_TOKEN_TTL_HOURS
+        value: "2"
+      - key: WEBAUTHN_RP_NAME
+        value: SEÑAL
+      # URL pública de la app web, sin barra final. Ej: https://senal-app.onrender.com
+      - key: FRONTEND_URL
+        sync: false
+      - key: MAGIC_LINK_BASE_URL
+        sync: false
+      - key: WEBAUTHN_ORIGIN
+        sync: false
+      # Dominio de la app web sin https://. Ej: senal-app.onrender.com
+      - key: WEBAUTHN_RP_ID
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_EMAIL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+
+  # ── App web (Vite / React, sitio estático) ────────────────────────────────
+  - type: web
+    name: senal-app
+    runtime: static
+    repo: https://github.com/DLSKairos/se-al-front
+    branch: main
+    # El front usa pnpm (package-lock.json estaba roto). --prod=false: instala
+    # devDependencies aunque haya NODE_ENV=production.
+    buildCommand: npx -y pnpm@12.15.0 install --frozen-lockfile --prod=false && npx -y pnpm@12.15.0 run build
+    staticPublishPath: ./dist
+    envVars:
+      # URL pública de la API terminada en /api. Ej: https://senal-api.onrender.com/api
+      # Se usa al COMPILAR: si cambia, hay que redesplegar la app web.
+      - key: VITE_API_URL
+        sync: false
+    routes:
+      # SPA: toda ruta sin archivo propio va a index.html (Render no reescribe
+      # rutas que corresponden a un archivo real, como /assets/* o /sw.js).
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Content-Security-Policy
+        value: frame-ancestors 'none'
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(self), geolocation=(self), microphone=()
+      # Que el navegador revise siempre si hay versión nueva de la app
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+      - path: /sw.js
+        name: Cache-Control
+        value: no-cache
+
+  # ── Redis (Render Key Value) ──────────────────────────────────────────────
+  # Gratis: 25 MB, sin persistencia (se vacía al reiniciar). Solo guarda caché,
+  # límites de intentos y flags; los flags por defecto vienen de FEATURE_FLAGS_ON.
+  - type: keyvalue
+    name: senal-redis
+    plan: free
+    region: virginia
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []   # solo red interna de Render
+
+databases:
+  # Postgres gratis: 1 GB y VENCE a los 30 días (ver guía).
+  - name: senal-db
+    plan: free
+    region: virginia
+    databaseName: senal_db

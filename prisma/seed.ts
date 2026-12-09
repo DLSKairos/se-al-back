@@ -54,6 +54,17 @@ const COLOMBIA_HOLIDAYS_2026: string[] = [
 ];
 
 async function main(): Promise<void> {
+  // El seed crea un SUPER_ADMIN: en producción el PIN debe venir por variable
+  // de entorno y no puede ser el de demostración.
+  const seedPin = process.env.SEED_PIN ?? '1234';
+  if (
+    process.env.NODE_ENV === 'production' &&
+    (!/^\d{6,8}$/.test(seedPin) || /^(\d)\1+$/.test(seedPin) || seedPin === '123456')
+  ) {
+    throw new Error(
+      'En producción define SEED_PIN (6 a 8 dígitos, no trivial) antes de ejecutar el seed.',
+    );
+  }
   console.log('Iniciando seed de SEÑAL...\n');
 
   // ─── 1. ORGANIZATION ──────────────────────────────────────
@@ -122,17 +133,6 @@ async function main(): Promise<void> {
 
   // ─── 4. USERS ─────────────────────────────────────────────
 
-  // El seed crea un SUPER_ADMIN: en producción el PIN debe venir por variable
-  // de entorno y no puede ser el de demostración.
-  const seedPin = process.env.SEED_PIN ?? '1234';
-  if (
-    process.env.NODE_ENV === 'production' &&
-    (!/^\d{6,8}$/.test(seedPin) || /^(\d)\1+$/.test(seedPin) || seedPin === '123456')
-  ) {
-    throw new Error(
-      'En producción define SEED_PIN (6 a 8 dígitos, no trivial) antes de ejecutar el seed.',
-    );
-  }
   const pinHash = await bcrypt.hash(seedPin, 10);
 
   const superAdminUser = await prisma.user.upsert({
@@ -367,7 +367,7 @@ async function main(): Promise<void> {
   console.log(`  Departments   : 2 propios + 7 globales`);
   console.log(`  WorkLocations : 2 (Obra Norte, Obra Sur)`);
   console.log(`  Users         : 3 (1 ADMIN, 2 OPERATOR)`);
-  console.log(`    PIN "1234"  : Admin Demo, Juan Pérez`);
+  console.log(`    PIN (SEED_PIN o 1234 en desarrollo): Super Admin, Admin Demo, Juan Pérez`);
   console.log(`  AttendanceConfig : habilitado, ${COLOMBIA_HOLIDAYS_2026.length} festivos 2026`);
   console.log(`  FormCategories: 1 (SST)`);
   console.log(`  FormTemplates : 1 (Permiso de Trabajo en Alturas, ACTIVE)`);

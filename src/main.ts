@@ -76,8 +76,9 @@ async function bootstrap() {
   app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalInterceptors(new ResponseTransformInterceptor());
 
+  // Sin barra final: el navegador envía el Origin sin ella
   const allowedOrigins = process.env.FRONTEND_URL
-    ? [process.env.FRONTEND_URL]
+    ? [process.env.FRONTEND_URL.replace(/\/+$/, '')]
     : [];
 
   const isProduction = process.env.NODE_ENV === 'production';

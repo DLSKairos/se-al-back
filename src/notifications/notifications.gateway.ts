@@ -58,7 +58,7 @@ interface NotificationCreatedPayload {
       ) {
         return callback(null, true);
       }
-      const allowedOrigin = process.env.FRONTEND_URL;
+      const allowedOrigin = process.env.FRONTEND_URL?.replace(/\/+$/, '');
       if (allowedOrigin && origin === allowedOrigin) {
         return callback(null, true);
       }
@@ -105,15 +105,17 @@ export class NotificationsGateway
       );
     });
 
-    this.subscriber.subscribe(NOTIFICATION_CHANNEL, (err) => {
-      if (err) {
+    // ioredis reintenta y vuelve a suscribirse al reconectar. Si Redis no está
+    // disponible al arrancar, el error se registra en vez de tumbar la API
+    // (una promesa rechazada sin manejar cerraba el proceso).
+    this.subscriber
+      .subscribe(NOTIFICATION_CHANNEL)
+      .then(() => this.logger.log(`Suscrito al canal Redis: ${NOTIFICATION_CHANNEL}`))
+      .catch((err: Error) =>
         this.logger.error(
           `Error al suscribirse a canal ${NOTIFICATION_CHANNEL}: ${err.message}`,
-        );
-        return;
-      }
-      this.logger.log(`Suscrito al canal Redis: ${NOTIFICATION_CHANNEL}`);
-    });
+        ),
+      );
 
     this.subscriber.on(
       'message',
