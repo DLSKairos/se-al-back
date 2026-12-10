@@ -32,6 +32,7 @@ Tiempo estimado: 30–40 minutos.
 | `WEBAUTHN_ORIGIN` | igual que `FRONTEND_URL` |
 | `WEBAUTHN_RP_ID` | `senal-app.onrender.com` (sin `https://`) |
 | `VITE_API_URL` (app web) | `https://senal-api.onrender.com/api` |
+| `VITE_VAPID_PUBLIC_KEY` (app web) | el mismo valor de `VAPID_PUBLIC_KEY` |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_EMAIL` | copiar de tu `.env` |
 | `RESEND_API_KEY`, `RESEND_FROM` | copiar de tu `.env` |
 | `ANTHROPIC_API_KEY` | copiar de tu `.env` |

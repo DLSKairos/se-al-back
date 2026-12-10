@@ -92,6 +92,9 @@ services:
       # Se usa al COMPILAR: si cambia, hay que redesplegar la app web.
       - key: VITE_API_URL
         sync: false
+      # Misma clave pública que VAPID_PUBLIC_KEY de la API (push).
+      - key: VITE_VAPID_PUBLIC_KEY
+        sync: false
     routes:
       # SPA: toda ruta sin archivo propio va a index.html (Render no reescribe
       # rutas que corresponden a un archivo real, como /assets/* o /sw.js).
