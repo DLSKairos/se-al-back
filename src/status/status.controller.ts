@@ -19,7 +19,19 @@ export class StatusController {
   @Public()
   @Get('health')
   health(@Req() req: Request) {
-    return { status: 'ok', ip: req.ip };
+    // TEMPORAL (diagnóstico TRUST_PROXY_HOPS en Render): quitar tras ajustar.
+    // Solo devuelve las cabeceras de la propia petición del solicitante.
+    const h = req.headers;
+    return {
+      status: 'ok',
+      ip: req.ip,
+      socket: req.socket.remoteAddress,
+      hops: process.env.TRUST_PROXY_HOPS ?? null,
+      xff: h['x-forwarded-for'] ?? null,
+      cf: h['cf-connecting-ip'] ?? null,
+      tci: h['true-client-ip'] ?? null,
+      xri: h['x-real-ip'] ?? null,
+    };
   }
 
   /**
