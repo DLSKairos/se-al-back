@@ -66,7 +66,7 @@ export class PlanLimitsGuard implements CanActivate {
       const max = orgConfig.max_users;
       if (current >= max) {
         throw new ForbiddenException(
-          `Tu plan ${orgConfig.plan} permite máximo ${max} usuarios. Contacta a Kairos para ampliar tu plan.`,
+          `Llegaste al límite de usuarios de tu plan ${orgConfig.plan} (máximo ${max}). Contacta a Kairos para ampliarlo.`,
         );
       }
     } else if (resource === 'sites') {
@@ -74,7 +74,7 @@ export class PlanLimitsGuard implements CanActivate {
       const max = orgConfig.max_sites;
       if (current >= max) {
         throw new ForbiddenException(
-          `Tu plan ${orgConfig.plan} permite máximo ${max} sedes. Contacta a Kairos para ampliar tu plan.`,
+          `Llegaste al límite de obras de tu plan ${orgConfig.plan} (máximo ${max}). Contacta a Kairos para ampliarlo.`,
         );
       }
     }

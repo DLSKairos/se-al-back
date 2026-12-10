@@ -292,7 +292,7 @@ export class UsersService {
       ]);
       if (config && active >= config.max_users) {
         throw new ForbiddenException(
-          `Tu plan ${config.plan} permite máximo ${config.max_users} usuarios. Contacta a Kairos para ampliar tu plan.`,
+          `Llegaste al límite de usuarios de tu plan ${config.plan} (máximo ${config.max_users}). Contacta a Kairos para ampliarlo.`,
         );
       }
     }
