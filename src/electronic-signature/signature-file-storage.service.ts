@@ -80,6 +80,7 @@ export class SignatureFileStorageService implements OnModuleInit {
     return cloudinary.utils.private_download_url(publicId, 'jpg', {
       expires_at: expiresAt,
       attachment: false,
+      type: 'authenticated', // los assets se suben como authenticated; sin esto Cloudinary responde 404
     });
   }
 }
