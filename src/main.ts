@@ -46,7 +46,7 @@ async function bootstrap() {
   });
 
   // Confiar en el proxy reverso para req.ip correcto (Fix #5).
-  // TRUST_PROXY_HOPS = nº de proxies delante de la app (LB + CDN = 2). Si es menor
+  // TRUST_PROXY_HOPS = nº de proxies delante de la app (Render: Cloudflare + LB + proxy interno = 3). Si es menor
   // que el real, todos los clientes aparecen con la IP del proxy.
   app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 

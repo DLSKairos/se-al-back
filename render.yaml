@@ -35,10 +35,10 @@ services:
         generateValue: true
       - key: JWT_EXPIRES_IN
         value: 8h
-      # Proxies delante de la app (balanceador de Render). Verificar tras el
-      # primer despliegue con /api/status/health (ver guía).
+      # Proxies delante de la app: Cloudflare + balanceador de Render + proxy
+      # interno = 3 (verificado en Render, dic 2026). Comprobar con /api/status/health.
       - key: TRUST_PROXY_HOPS
-        value: "1"
+        value: "3"
       # Postgres gratuito tiene pocas conexiones: 5 bastan para una instancia.
       - key: DB_POOL_SIZE
         value: "5"

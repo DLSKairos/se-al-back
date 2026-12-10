@@ -56,8 +56,8 @@ Abre en el navegador:
 
 Desde el celular **con datos móviles**, abre `/api/status/health` y compara `ip` con la IP que muestra <https://ifconfig.me>:
 
-- Coinciden → listo.
-- `ip` es una IP interna (empieza por `10.`, `172.` o `127.`) o la de Render → en `senal-api` → Environment, cambia `TRUST_PROXY_HOPS` a `2`, guarda y vuelve a comprobar.
+- Coinciden → listo. El valor correcto en Render es `TRUST_PROXY_HOPS=3` (Cloudflare + balanceador + proxy interno).
+- `ip` es una IP interna (`10.…`) o de Cloudflare (`104.…`, `172.64.…`) → sube `TRUST_PROXY_HOPS` en uno, guarda, espera el redespliegue y vuelve a comprobar.
 
 Si se deja mal, todos los trabajadores comparten "la misma IP" y un par de intentos fallidos podría bloquear el ingreso de todos.
 
