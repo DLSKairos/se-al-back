@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Logger,
@@ -83,6 +84,12 @@ export class FormAiController {
   @Post('admin-chat')
   @HttpCode(HttpStatus.OK)
   adminChat(@Body() dto: AdminChatDto, @CurrentUser() user: JwtPayload) {
-    return this.formAiService.adminChat(user.orgId, dto.message, dto.history);
+    return this.formAiService.adminChat(user.orgId, user.sub, dto.message);
+  }
+
+  /** Historial del chat del admin (30 días). */
+  @Get('admin-chat/history')
+  adminChatHistory(@CurrentUser() user: JwtPayload) {
+    return this.formAiService.getAdminChatHistory(user.orgId, user.sub);
   }
 }

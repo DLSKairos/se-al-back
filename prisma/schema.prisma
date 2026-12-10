@@ -33,6 +33,7 @@ model Organization {
   master_positions         MasterPosition[]
   master_roles             MasterRole[]
   master_list_suggestions  MasterListSuggestion[]
+  ai_chat_messages         AdminChatMessage[]
 
   @@map("organizations")
 }
@@ -117,6 +118,7 @@ model User {
   suggestions_made             MasterListSuggestion[] @relation("SuggestedByUser")
   suggestions_reviewed         MasterListSuggestion[] @relation("ReviewedByUser")
   rejected_submissions         FormSubmission[]     @relation("RejectedByAdmin")
+  ai_chat_messages             AdminChatMessage[]
 
   @@index([org_id, is_active])
   @@index([oauth_provider, oauth_provider_id])
@@ -784,4 +786,21 @@ enum SubmissionStatus {
   PENDING_SIGNATURES
   APPROVED
   REJECTED
+}
+
+/// Historial del chat Señal IA por administrador. Se conserva 30 días; a la IA
+/// solo se le envían los últimos mensajes como contexto.
+model AdminChatMessage {
+  id         String   @id @default(cuid())
+  org_id     String
+  user_id    String
+  role       String // 'user' | 'assistant'
+  content    String   @db.Text
+  created_at DateTime @default(now())
+
+  org  Organization @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  user User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, created_at])
+  @@map("admin_chat_messages")
 }
